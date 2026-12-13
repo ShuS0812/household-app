@@ -47,7 +47,8 @@ test('monthly bills need two months and a steady day', () => {
 });
 
 test('payee names lose reference numbers and trailing dashes', () => {
-  assert.equal(payeeName('TNG-EWALLET ECOM 3-'), 'Tng-Ewallet Ecom');
+  assert.equal(payeeName('TNG-EWALLET ECOM 3-'), "Touch 'n Go eWallet");
+  assert.equal(payeeName('PYXBOLT SERVICES MY S SELANGOR MY'), 'Pyxbolt Services');
 });
 
 test('screenshot text: transaction list with dates, signs and balance skipped', () => {

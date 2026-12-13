@@ -1055,6 +1055,8 @@ app.addEventListener('click', e => {
 });
 
 app.addEventListener('change', async e => {
+  const sug = e.target.closest('form[data-form="bill-suggest"]');
+  if (sug && state.importResult && /^b\d+$/.test(e.target.name)) { state.importResult.bills[+e.target.name.slice(1)].pre = e.target.checked; return; }
   const a = e.target.dataset.act;
   const files = [...(e.target.files || [])];
   if (!files.length || !a) return;
@@ -1122,7 +1124,8 @@ async function subscribePush() {
 }
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('sw.js').catch(() => {});
-store.onChange(() => refresh());
+let refreshTimer;
+store.onChange(() => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 500); }); // many rows can sync at once
 (async () => {
   if (import.meta.env.VITE_DEMO) (await import('./demo.js')).seedDemo(store);
   refreshRate(today()).then(changed => changed && render());

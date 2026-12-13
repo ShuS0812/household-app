@@ -28,7 +28,8 @@ const NICE = [
   [/EBA\/MFP/i, 'Mutual fund SIPs (iDirect)'], [/SBI ?MUTUAL|SBIMF/i, 'SBI Mutual Fund'], [/INDIANESIGN/i, 'NACH auto-debit (eSign)'],
   [/NETFLIX/i, 'Netflix'], [/VILPOS|VODAFONE|\bUPI\/VI\//i, 'Vi mobile'], [/AIRTEL/i, 'Airtel'], [/POLICYBAZA/i, 'Policybazaar'],
   [/HIRE PURCHASE/i, 'Car hire purchase'], [/COWAY/i, 'Coway'], [/AIA VITALITY/i, 'AIA Vitality'], [/CMD\d/i, 'CIMB card auto-debit'],
-  [/GRAB\*|GRAB-EC|GRAB RIDES/i, 'Grab'], [/APPLE\.COM/i, 'Apple'], [/OPENAI|CHATGPT/i, 'ChatGPT'], [/TIMEDOTCOM/i, 'Time internet'],
+  [/GRABEXPRESS/i, 'GrabExpress'], [/GRABPAY/i, 'GrabPay'], [/GRABFOOD/i, 'GrabFood'], [/GRAB\*|GRAB-EC|GRAB RIDES/i, 'Grab'],
+  [/TNG-EWALLET|TOUCH ?N ?GO/i, "Touch 'n Go eWallet"], [/HEALTH LANE/i, 'Health Lane pharmacy'], [/SAM'?S GROCERIA/i, "Sam's Groceria"], [/APPLE\.COM/i, 'Apple'], [/OPENAI|CHATGPT/i, 'ChatGPT'], [/TIMEDOTCOM/i, 'Time internet'],
   [/LHDN/i, 'Income tax (LHDN)'], [/FETAL MEDICINE/i, 'Fetal medicine'], [/FEE WAIVER/i, 'Card fee waiver'],
   [/MALAKOFF/i, 'Malakoff Utilities'], [/ALLIANZ/i, 'Allianz Life'], [/MOOMOO/i, 'Moomoo'], [/INSTAREM/i, 'Instarem'],
 ];
@@ -50,6 +51,8 @@ export function payeeName(desc) {
 function clean(s) {
   s = s.split(/\s+/).filter(w => !/\d{3,}/.test(w)).join(' ');
   s = s.replace(/^WMS\/MUTUAL.*$/i, 'Mutual fund (WMS)').replace(/[\s\/-]*\d*[\s\/-]*$/, '');
+  // Card merchant strings end in a channel code, city and country: "GRABPAY-EC PETALING JAYAMY", "SAM'S GROCERIA-NU SENT".
+  s = s.replace(/-(EC|NU)\b.*$/i, '').replace(/\s+(PETALING ?J\w*|SHAH ALAM|SELANGOR|CYBERJAYA|PUTRAJAYA|SUBANG\w*|S SELANGOR|KUALA LUMP\w*|SINGAPORE|CORK|SAN FRANCIS\w*)\b.*$/i, '').replace(/\s+(MY|IE|SG|US|GB|IN)$/i, '');
   s = s.replace(/\s+(SDN\.? ?BHD\.?|BERHAD|BHD|SB|LTD|LIMITED|MALAYSIA|MAL|KUALA L.*|KL)\b.*$/i, '').replace(/[*()]/g, '').replace(/\s+/g, ' ').trim();
   return s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).slice(0, 40);
 }
