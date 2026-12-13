@@ -48,6 +48,9 @@ async function saveSharedPrefs(patch) {
 async function syncPrefs() {
   if (store.kind !== 'supabase' || !store.signedIn) return;
   const sh = sharedPrefs();
+  // A sheet link saved on this device before it could be shared: share it now so the other phone gets it.
+  const ls = localSettings();
+  if (!sheetRow() && ls.sheetUrl && ls.sheetToken && !state.sheetShareTried) { state.sheetShareTried = true; await saveSheetConf({}); }
   if (!prefsRow()) {
     const local = localSettings(), mine = {};
     for (const k of SHARED_PREFS) if (local[k] !== undefined) mine[k] = local[k];
@@ -597,7 +600,10 @@ async function saveSheetConf(patch) {
   try {
     if (r) await store.update('suggestions', r.id, row);
     else await store.insertMany('suggestions', [{ key: SHEET_KEY, kind: 'setting', status: 'setting', name: 'Google Sheet link', ...row }]);
-  } catch {} // before the suggestions table exists it stays on this device only
+  } catch (e) { // stays on this device only
+    console.warn('Sheet link not shared', e);
+    if (!state.sheetShareWarned) { state.sheetShareWarned = true; toast(`Sheet link saved on this device only: ${e.message || e}`); }
+  }
 }
 const sheetLinked = () => !!(sheetConf().url && sheetConf().token);
 async function syncSheet({ quiet = false } = {}) {
@@ -720,7 +726,7 @@ function investView() {
   for (const i of family) (fam[i.owner || 'Other'] = fam[i.owner || 'Other'] || []).push(i);
   return `
     <section class="darkhead">
-      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}${sheetLinked() ? `<button class="ghost" data-act="sheet-sync" aria-label="Refresh from Google Sheet" title="Refresh from Google Sheet" ${state.sheetBusy ? 'disabled' : ''}>${state.sheetBusy ? '…' : '↻'}</button>` : ''}<button class="ghost" data-act="inv-new" aria-label="Add investment">${icon('plus', 16)}</button></div></div>
+      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}<button class="ghost" data-act="sheet-sync" aria-label="Refresh from Google Sheet" title="Refresh from Google Sheet" ${state.sheetBusy ? 'disabled' : ''}>${state.sheetBusy ? '…' : '↻'}</button><button class="ghost" data-act="inv-new" aria-label="Add investment">${icon('plus', 16)}</button></div></div>
       <div class="sm dim">Total value${main ? ` · ${esc(main)}` : ''}</div>
       <div class="huge">${F(total, { decimals: 0 })}</div>
       ${disp() !== 'INR' ? `<div class="sm dim">${esc(fmt(totalInr, 'INR', { decimals: 0 }))}</div>` : ''}
