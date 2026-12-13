@@ -199,6 +199,13 @@ begin
   end loop;
 end $$;
 
+-- Newer Supabase projects don't give the app's signed-in role access to tables automatically.
+-- Row-level security above still limits everything to the two members.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on function is_member() to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+
 -- >>> EDIT THESE: the only two people allowed in. <<<
 insert into members (email, display_name) values
   ('you@example.com', 'Shu'),
