@@ -176,6 +176,11 @@ alter table payee_rules add column if not exists rename_to text;
 alter table payee_rules alter column category drop not null;
 alter table members add column if not exists sms_token text unique default encode(gen_random_bytes(18), 'hex');
 alter table bills add column if not exists category text;
+alter table tasks add column if not exists kind text default 'task';   -- task | habit | shop
+alter table tasks add column if not exists target numeric;             -- habit: daily goal
+alter table tasks add column if not exists unit text;                  -- habit: steps, km, minutes…
+alter table task_log add column if not exists amount numeric;          -- habit: amount logged
+alter table task_log add column if not exists day date;                -- habit: the day it counts for
 alter table investments add column if not exists sheet_key text;
 alter table bills drop constraint if exists bills_frequency_check;
 alter table bills add constraint bills_frequency_check check (frequency in ('monthly','quarterly','half-yearly','yearly','once'));

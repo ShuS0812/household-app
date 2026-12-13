@@ -4,9 +4,9 @@ import { cycleFor, DEFAULT_CATEGORIES } from './budget.js';
 
 export function seedDemo(store) {
   try {
-    if (localStorage.getItem('hh:demo-v3')) return;
+    if (localStorage.getItem('hh:demo-v4')) return;
     Object.keys(localStorage).filter(k => k.startsWith('hh:')).forEach(k => localStorage.removeItem(k)); // older sample data
-    localStorage.setItem('hh:demo-v3', '1');
+    localStorage.setItem('hh:demo-v4', '1');
   } catch { /* storage blocked: seed in memory */ }
   const t = todayISO();
   const id = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -42,6 +42,10 @@ export function seedDemo(store) {
     { id: id(), title: 'Renew road tax', assignee: 'Shu', repeat: 'none', due_date: addDays(t, 12), done: false, created_by_name: 'Shu' },
     { id: id(), title: 'Water the plants', assignee: 'Partner', repeat: 'daily', due_date: addDays(t, 1), done: false, last_done_by: 'Partner', last_done_at: new Date().toISOString() },
     { id: id(), title: 'Pay maid agency deposit', assignee: 'Shu', repeat: 'none', done: true, done_by: 'Shu', done_at: new Date().toISOString() },
+    { id: id(), kind: 'habit', title: 'Walking', target: 8000, unit: 'steps', assignee: 'Shu', repeat: 'daily', done: false },
+    { id: id(), kind: 'habit', title: 'Running', target: 3, unit: 'km', assignee: 'Partner', repeat: 'daily', done: false },
+    { id: id(), kind: 'shop', title: 'Kids', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Diapers size 3', done: false }, { t: 'Wet wipes', done: true, by: 'Partner' }, { t: 'Milk powder', done: false }, { t: 'Swimming float', done: false }] },
+    { id: id(), kind: 'shop', title: 'Groceries', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Rice 5kg', done: false }, { t: 'Eggs', done: false }] },
   ];
 
   // Eight weeks of ticked-off to-dos for the progress tracker.
@@ -51,6 +55,10 @@ export function seedDemo(store) {
   for (let d = -55; d <= 0; d++) {
     const n = Math.floor(r2() * (d > -14 ? 3 : 2.4));
     for (let k = 0; k < n; k++) task_log.push({ id: id(), task_id: null, title: chores[Math.floor(r2() * chores.length)], by_name: r2() > 0.45 ? 'Partner' : 'Shu', at: `${addDays(t, d)}T${String(8 + k * 3).padStart(2, '0')}:00:00.000Z` });
+  }
+  for (let d = -6; d <= 0; d++) {
+    task_log.push({ id: id(), task_id: tasks[7].id, title: 'Walking', by_name: 'Shu', day: addDays(t, d), at: `${addDays(t, d)}T12:00:00.000Z`, amount: [9200, 6400, 8100, 10400, 7300, 8800, 5200][d + 6] });
+    if (d % 2 === 0) task_log.push({ id: id(), task_id: tasks[8].id, title: 'Running', by_name: 'Partner', day: addDays(t, d), at: `${addDays(t, d)}T07:00:00.000Z`, amount: 3.2 });
   }
   for (const x of tasks.filter(x => x.done || x.last_done_at)) task_log.push({ id: id(), task_id: x.id, title: x.title, by_name: x.done_by || x.last_done_by, at: new Date().toISOString() });
 

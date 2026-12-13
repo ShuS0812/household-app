@@ -234,7 +234,7 @@ function homeView() {
   const sum = cycleSummary(cyc);
   const daysToPay = Math.round((D(addDays(cyc.end, 1)) - D(today())) / 86400000);
   const inv = investTotals();
-  const tasks = state.data.tasks.filter(t => (!t.done && (!t.due_date || t.due_date <= today())) || (t.done && (t.done_at || '').slice(0, 10) === today())).slice(0, 4);
+  const tasks = plainTasks().filter(t => (!t.done && (!t.due_date || t.due_date <= today())) || (t.done && (t.done_at || '').slice(0, 10) === today())).slice(0, 4);
   const notif = 'Notification' in window && Notification.permission === 'default';
   return `
     <header class="top">
@@ -723,14 +723,66 @@ function stepsBar(t) {
   return `<span class="steps"><span class="bar"><i style="width:${pct(d, st.length)}%"></i></span><small class="muted">${d}/${st.length} steps</small></span>`;
 }
 const weekStart = iso => { const d = D(iso); return addDays(iso, -((d.getDay() + 6) % 7)); }; // Monday
+const kindOf = t => t.kind || 'task';
+const plainTasks = () => state.data.tasks.filter(t => kindOf(t) === 'task');
+const habits = () => state.data.tasks.filter(t => kindOf(t) === 'habit');
+const shopLists = () => state.data.tasks.filter(t => kindOf(t) === 'shop');
+const logDay = r => r.day || (r.at || '').slice(0, 10);
+const habitTotal = (h, day) => state.data.task_log.filter(r => r.task_id === h.id && logDay(r) === day).reduce((s, r) => s + Number(r.amount ?? 1), 0);
+const fmtNum = n => Number(n || 0).toLocaleString('en-MY', { maximumFractionDigits: 1 });
+
+function habitsTab() {
+  const t0 = today();
+  const list = habits();
+  return `${list.map(h => {
+    const target = Number(h.target) || 1, unit = h.unit || 'times';
+    const tot = habitTotal(h, t0);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(t0, i - 6));
+    const vals = days.map(d => habitTotal(h, d));
+    let streak = 0; for (let d = tot >= target ? t0 : addDays(t0, -1); habitTotal(h, d) >= target; d = addDays(d, -1)) streak++;
+    const hit = vals.filter(v => v >= target).length;
+    const quick = unit === 'steps' ? [1000, 5000] : unit === 'km' ? [1, 5] : unit === 'minutes' ? [10, 30] : [1];
+    const who = h.assignee && h.assignee !== 'Anyone' ? h.assignee : null;
+    return `<section class="card habit">
+      <div class="row"><button class="plain grow" data-act="habit-edit" data-id="${h.id}"><b>${esc(h.title)}</b><br><small class="muted">${who ? `${esc(who)} · ` : ''}goal ${fmtNum(target)} ${esc(unit)} a day${streak ? ` · 🔥 ${streak} day${streak > 1 ? 's' : ''}` : ''}</small></button>
+        <span class="right"><b class="${tot >= target ? 'green' : ''}">${fmtNum(tot)}</b><br><small class="muted">of ${fmtNum(target)}</small></span></div>
+      <div class="bar"><i style="width:${Math.min(100, pct(tot, target))}%"></i></div>
+      <div class="hweek">${days.map((d, i) => `<span title="${esc(fmtShort(d))}: ${fmtNum(vals[i])}"><i class="${vals[i] >= target ? 'hit' : ''}" style="height:${Math.max(3, Math.min(1, vals[i] / target) * 36)}px"></i><small class="xs muted">${'SMTWTFS'[D(d).getDay()]}</small></span>`).join('')}<small class="xs muted hsum">${hit}/7 days</small></div>
+      <div class="actions wrap">${quick.map(q => `<button class="chip" data-act="habit-add" data-id="${h.id}" data-n="${q}">+${fmtNum(q)}</button>`).join('')}<button class="chip" data-act="habit-log" data-id="${h.id}">Enter today's ${esc(unit)}</button></div>
+    </section>`;
+  }).join('') || `<p class="empty">Add something you want to do regularly, like walking 8,000 steps or running 3 km.</p>`}
+    <button class="chip" data-act="habit-new">${icon('plus', 14)} New habit</button>
+    <details class="card sm"><summary><b>Steps from your iPhone automatically</b></summary>
+      <p>A website can't read Apple Health directly, but an iPhone Shortcut can send today's steps here. In the Shortcuts app: Automation → Time of Day (e.g. 9 pm, Run Immediately) →
+      <i>Find Health Samples</i> (Type: Steps, Start Date: is today) → <i>Calculate Statistics</i> (Sum) → <i>URL</i>: <code>${esc(location.origin + location.pathname)}#habit?name=Walking&amp;set=</code> followed by the Statistics result → <i>Open URLs</i>.</p>
+      <p class="muted">Use your habit's exact name. "set" replaces today's number rather than adding to it. It opens in Safari, so sign in to the app in Safari once.</p></details>`;
+}
+
+function shopTab() {
+  const lists = shopLists();
+  return `${lists.map(l => {
+    const items = l.steps || [];
+    const left = items.filter(x => !x.done), got = items.filter(x => x.done);
+    return `<section class="card shop">
+      <div class="row"><button class="plain grow" data-act="shop-edit" data-id="${l.id}"><b>${esc(l.title)}</b><br><small class="muted">${left.length} to buy${got.length ? ` · ${got.length} bought` : ''}</small></button>
+        ${got.length ? `<button class="link sm" data-act="shop-clear" data-id="${l.id}">Clear bought</button>` : ''}</div>
+      <ul class="items">${[...left, ...got].map(x => { const i = items.indexOf(x); return `<li class="${x.done ? 'got' : ''}">
+        <span class="grow">${esc(x.t)}${x.done && x.by ? ` <small class="muted">· ${esc(x.by)}</small>` : ''}</span>
+        <span class="yn" role="group" aria-label="Bought?"><button class="${x.done ? 'on yes' : ''}" data-act="item-yes" data-id="${l.id}" data-i="${i}" aria-pressed="${!!x.done}">Yes</button><button class="${!x.done ? 'on no' : ''}" data-act="item-no" data-id="${l.id}" data-i="${i}" aria-pressed="${!x.done}">No</button></span></li>`; }).join('')}</ul>
+      <form class="quick" data-form="item-add" data-id="${l.id}"><label class="grow"><span class="sr">Add item</span><input name="t" placeholder="Add an item…" required autocomplete="off"></label><button>Add</button></form>
+    </section>`;
+  }).join('') || `<p class="empty">Make a list, like "Kids" or "Groceries", and tick items Yes as they're bought.</p>`}
+    <button class="chip" data-act="shop-new">${icon('plus', 14)} New list</button>`;
+}
+
 function todoProgress() {
-  const log = state.data.task_log;
+  const log = state.data.task_log.filter(r => { const t = find('tasks', r.task_id); return !t || kindOf(t) === 'task'; });
   const t0 = today(), wk = weekStart(t0), wkEnd = addDays(wk, 6);
   const day = r => (r.at || '').slice(0, 10);
   const doneToday = log.filter(r => day(r) === t0).length;
-  const openToday = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date <= t0).length;
+  const openToday = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= t0).length;
   const doneWeek = log.filter(r => day(r) >= wk && day(r) <= t0);
-  const openWeek = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length;
+  const openWeek = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length;
   const pToday = doneToday + openToday ? doneToday / (doneToday + openToday) : 1;
   const pWeek = doneWeek.length + openWeek ? doneWeek.length / (doneWeek.length + openWeek) : 1;
   const ppl = people();
@@ -743,7 +795,7 @@ function todoProgress() {
   const max = Math.max(1, ...weeks.map(w => w.n));
   let streak = 0; const days = new Set(log.map(day));
   for (let d = days.has(t0) ? t0 : addDays(t0, -1); days.has(d); d = addDays(d, -1)) streak++;
-  const overdue = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date < t0).length;
+  const overdue = plainTasks().filter(t => !t.done && t.due_date && t.due_date < t0).length;
   const ring = (p, label, sub) => `<div class="ringw"><svg viewBox="0 0 36 36" class="ring" role="img" aria-label="${label} ${Math.round(p * 100)}%"><circle cx="18" cy="18" r="15.5" class="trk"/><circle cx="18" cy="18" r="15.5" class="val" stroke-dasharray="${(p * 97.4).toFixed(1)} 97.4"/><text x="18" y="21.5">${Math.round(p * 100)}%</text></svg><div><b>${label}</b><br><small class="muted">${sub}</small></div></div>`;
   return `<section class="card prog">
     <div class="rings">${ring(pToday, 'Today', `${doneToday} done · ${openToday} left`)}${ring(pWeek, 'This week', `${doneWeek.length} done · ${openWeek} left`)}</div>
@@ -755,9 +807,13 @@ function todoProgress() {
 function todosView() {
   const f = state.taskFilter;
   const [a, b] = people();
-  const tasks = state.data.tasks.filter(t => f === 'all' || (f === 'chores' ? t.repeat && t.repeat !== 'none' : t.assignee === f));
-  const open = state.data.tasks.filter(t => !t.done).length;
-  const doneToday = state.data.tasks.filter(t => (t.done_at || t.last_done_at || '').slice(0, 10) === today()).length;
+  const tab = state.todoTab || 'tasks';
+  const tabs = `<div class="seg big3">${[['tasks', 'Tasks'], ['habits', 'Habits'], ['shop', 'Shopping']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="todo-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
+  if (tab === 'habits') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${habits().filter(h => habitTotal(h, today()) >= (Number(h.target) || 1)).length}/${habits().length} goals met today</span></header>${tabs}${habitsTab()}`;
+  if (tab === 'shop') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${shopLists().reduce((n, l) => n + (l.steps || []).filter(x => !x.done).length, 0)} to buy</span></header>${tabs}${shopTab()}`;
+  const tasks = plainTasks().filter(t => f === 'all' || (f === 'chores' ? t.repeat && t.repeat !== 'none' : t.assignee === f));
+  const open = plainTasks().filter(t => !t.done).length;
+  const doneToday = plainTasks().filter(t => (t.done_at || t.last_done_at || '').slice(0, 10) === today()).length;
   const week = addDays(today(), 7);
   const byDue = (x, y) => (x.due_date || '').localeCompare(y.due_date || '');
   const groups = [
@@ -767,8 +823,8 @@ function todosView() {
     ['Done', tasks.filter(t => t.done).sort((x, y) => (y.done_at || '').localeCompare(x.done_at || '')).slice(0, 10)],
   ];
   return `<header class="top"><h1>To-dos</h1><span class="sm muted">${open} open · ${doneToday} done today</span></header>
-    ${todoProgress()}
-    <form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do or chore…" required autocomplete="off"></label><button class="primary">Add</button></form>
+    ${tabs}${todoProgress()}
+    <form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do, e.g. Book health screening" required autocomplete="off"></label><button class="primary">Add</button></form>
     <div class="seg">${[['all', 'Everyone'], [a, a], [b, b], ['chores', 'Chores']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="task-filter" data-f="${esc(k)}">${esc(l)}</button>`).join('')}</div>
     ${groups.filter(g => g[1].length).map(([title, list]) => `<h2 class="sm muted">${title}</h2>${list.map(taskItem).join('')}`).join('') || '<p class="empty">Nothing here yet.</p>'}
     <p class="sm muted">Tap a to-do to set who, when and whether it repeats. Yes on a repeating chore moves it to the next date.</p>`;
@@ -969,16 +1025,55 @@ function taskDialog(t = {}) {
     <div class="pair"><label>Who<select name="assignee">${['Anyone', ...people()].map(o => `<option ${t.assignee === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
     <label>Due<input name="due_date" type="date" value="${esc(t.due_date)}"></label></div>
     <label>Repeats<select name="repeat">${['none', 'daily', 'weekly', 'monthly'].map(r => `<option ${(t.repeat || 'none') === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-    <fieldset class="stepsf"><legend>Steps (optional, shows a progress bar)</legend>
-      ${[...(t.steps || []), { t: '' }, { t: '' }, { t: '' }].map((x, i) => `<div class="steprow"><input type="checkbox" name="sd${i}" ${x.done ? 'checked' : ''} aria-label="Step done"><input name="s${i}" value="${esc(x.t)}" placeholder="${x.t ? '' : 'Add a step'}" aria-label="Step"></div>`).join('')}
-    </fieldset>
     <label>Notes<textarea name="notes">${esc(t.notes)}</textarea></label>${btns(!!t.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', t.id);
-    const steps = Object.keys(fd).filter(k => /^s\d+$/.test(k)).map(k => ({ t: fd[k].trim(), done: !!fd['sd' + k.slice(1)] })).filter(x => x.t);
-    const row = { title: fd.title.trim(), assignee: fd.assignee, due_date: fd.due_date || null, repeat: fd.repeat, notes: fd.notes, steps };
+    const row = { title: fd.title.trim(), assignee: fd.assignee, due_date: fd.due_date || null, repeat: fd.repeat, notes: fd.notes };
     return t.id ? store.update('tasks', t.id, row) : store.insert('tasks', { ...row, done: false, created_by_name: state.me.name });
   });
+}
+
+const UNITS = ['steps', 'km', 'minutes', 'times', 'glasses', 'pages'];
+function habitDialog(h = {}) {
+  openDialog(`<h2>${h.id ? 'Edit habit' : 'New habit'}</h2>
+    <label>What<input name="title" value="${esc(h.title)}" required placeholder="e.g. Walking"></label>
+    <div class="pair"><label>Daily goal<input name="target" type="number" step="any" min="0" value="${esc(h.target ?? '')}" required placeholder="8000"></label>
+    <label>Measured in<select name="unit">${UNITS.map(u => `<option ${(h.unit || 'steps') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
+    <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>${btns(!!h.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('tasks', h.id);
+    const row = { title: fd.title.trim(), target: Number(fd.target), unit: fd.unit, assignee: fd.assignee };
+    return h.id ? store.update('tasks', h.id, row) : store.insert('tasks', { ...row, kind: 'habit', repeat: 'daily', done: false, created_by_name: state.me.name });
+  });
+}
+async function habitSet(h, value, { add = false, day = today() } = {}) {
+  const mine = state.data.task_log.filter(r => r.task_id === h.id && logDay(r) === day);
+  if (add) return store.insert('task_log', { task_id: h.id, title: h.title, by_name: state.me.name, at: new Date().toISOString(), day, amount: value });
+  for (const r of mine) await store.remove('task_log', r.id);
+  if (value) await store.insert('task_log', { task_id: h.id, title: h.title, by_name: state.me.name, at: new Date().toISOString(), day, amount: value });
+}
+function habitLogDialog(h) {
+  openDialog(`<h2>${esc(h.title)}</h2><p class="sm muted">Total for the day. This replaces what's logged for that day.</p>
+    <div class="pair"><label>${esc(h.unit || 'times')}<input name="v" type="number" step="any" min="0" value="${habitTotal(h, today()) || ''}" required inputmode="decimal"></label>
+    <label>Day<input name="day" type="date" value="${today()}" max="${today()}" required></label></div>${btns(false)}`,
+  (_b, fd) => habitSet(h, Number(fd.v), { day: fd.day }));
+}
+function shopDialog(l = {}) {
+  openDialog(`<h2>${l.id ? 'Edit list' : 'New shopping list'}</h2>
+    <label>List name<input name="title" value="${esc(l.title)}" required placeholder="e.g. Kids"></label>
+    ${l.id ? '' : '<label>Items (one per line, optional)<textarea name="items" rows="4" placeholder="Diapers&#10;Wet wipes&#10;Milk powder"></textarea></label>'}${btns(!!l.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('tasks', l.id);
+    if (l.id) return store.update('tasks', l.id, { title: fd.title.trim() });
+    const steps = (fd.items || '').split('\n').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false }));
+    return store.insert('tasks', { title: fd.title.trim(), kind: 'shop', steps, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: state.me.name });
+  });
+}
+async function setItem(listId, i, patch) {
+  const l = find('tasks', listId); if (!l) return;
+  const steps = (l.steps || []).map((x, k) => (k === i ? { ...x, ...patch } : x));
+  l.steps = steps; render();
+  await store.update('tasks', listId, { steps });
 }
 
 const kindFor = (cat, incoming) => cat === 'Transfers' ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
@@ -1224,6 +1319,13 @@ app.addEventListener('click', e => {
     }),
     'task-edit': () => taskDialog(find('tasks', id)), 'task-new': () => taskDialog(),
     'task-filter': () => { state.taskFilter = el.dataset.f; render(); },
+    'todo-tab': () => { state.todoTab = el.dataset.t; render(); },
+    'habit-new': () => habitDialog(), 'habit-edit': () => habitDialog(find('tasks', id)), 'habit-log': () => habitLogDialog(find('tasks', id)),
+    'habit-add': () => act(() => habitSet(find('tasks', id), Number(el.dataset.n), { add: true })),
+    'shop-new': () => shopDialog(), 'shop-edit': () => shopDialog(find('tasks', id)),
+    'shop-clear': () => act(async () => { const l = find('tasks', id); await store.update('tasks', id, { steps: (l.steps || []).filter(x => !x.done) }); }),
+    'item-yes': () => act(() => setItem(id, Number(el.dataset.i), { done: true, by: me })),
+    'item-no': () => act(() => setItem(id, Number(el.dataset.i), { done: false, by: null })),
     cmp: () => { state.cmp = el.dataset.m; render(); },
     cyc: () => { state.cycleOffset += Number(el.dataset.d); render(); },
     'start-day': () => openDialog(`<h2>When does your month start?</h2><p class="sm muted">Usually payday. The budget runs from this day to the day before it next month.</p>
@@ -1269,6 +1371,13 @@ app.addEventListener('submit', e => {
   const fd = Object.fromEntries(new FormData(form));
   const me = state.me.name;
   if (kind === 'login') store.signIn(fd.email, fd.password).then(refresh).catch(err => { state.error = err.message; render(); });
+  else if (kind === 'item-add') {
+    const l = find('tasks', form.dataset.id);
+    const items = fd.t.split(',').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false }));
+    form.reset();
+    l.steps = [...(l.steps || []), ...items]; render();
+    act(() => store.update('tasks', l.id, { steps: l.steps }));
+  }
   else if (kind === 'task-quick') act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null }));
   else if (kind === 'sheet') act(async () => { await saveSheetConf({ url: fd.url.trim(), token: fd.token.trim() }); await refresh(); await syncSheet(); });
   else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
@@ -1294,12 +1403,26 @@ app.addEventListener('submit', e => {
 
 // ---------- routing, push, start ----------
 function route() {
+  if (location.hash.startsWith('#habit?')) { habitFromUrl(new URLSearchParams(location.hash.slice(7))); return; }
   state.view = (location.hash.slice(1) || 'home').split('-')[0];
   state.error = null;
   render();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+// Shortcut link: #habit?name=Walking&set=8234 (or add=500). Waits for data, then logs today and opens Habits.
+async function habitFromUrl(q, tries = 0) {
+  const name = (q.get('name') || '').trim().toLowerCase();
+  const h = habits().find(x => x.title.trim().toLowerCase() === name);
+  if (!h && tries < 20 && !(state.data.tasks || []).length) return setTimeout(() => habitFromUrl(q, tries + 1), 500);
+  state.todoTab = 'habits';
+  history.replaceState(null, '', '#todos');
+  state.view = 'todos';
+  if (!h) { state.error = `No habit called "${q.get('name')}". Check the name in the Shortcut.`; render(); return; }
+  const v = Number(q.get('set') ?? q.get('add'));
+  if (!Number.isNaN(v)) await act(() => habitSet(h, Math.round(v * 100) / 100, { add: q.has('add') }), `${h.title}: ${fmtNum(v)} ${h.unit || ''} logged`);
+  render();
+}
 // After a new version is deployed, old pages can't load parts of the old one: reload once to pick up the new version.
 window.addEventListener('vite:preloadError', e => {
   try { if (sessionStorage.getItem('hh:reloaded') === String(Math.floor(Date.now() / 60000))) return; sessionStorage.setItem('hh:reloaded', String(Math.floor(Date.now() / 60000))); } catch {}
