@@ -1,0 +1,6 @@
+// Only used if you deploy with Cloudflare Workers instead of Pages: serves the built app.
+{
+  "name": "household-app",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" }
+}
