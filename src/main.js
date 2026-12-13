@@ -5,10 +5,11 @@ import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills } from './import/categorize.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
+import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill } from './sheet.js';
 
 const store = createStore();
 const app = document.getElementById('app');
-const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members'];
+const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions'];
 const state = {
   view: 'home',
   data: Object.fromEntries(TABLE_NAMES.map(t => [t, []])),
@@ -52,6 +53,8 @@ async function refresh() {
   } catch (e) { state.error = e.message || String(e); }
   render();
   notifyDueBills();
+  autoSheet();
+  showSuggestions();
 }
 
 async function act(fn, okMsg) {
@@ -75,7 +78,16 @@ function paidWithoutTx(from, to) {
     .filter(o => o.state === 'paid' && o.due_date >= from && o.due_date <= to && o.bill.amount)
     .filter(o => !state.data.transactions.some(t => t.amount < 0 && Math.abs(daysBetweenISO(t.date, o.due_date)) <= 10 &&
       ((t.payee || '').toLowerCase() === o.bill.name.toLowerCase() || (t.currency === o.bill.currency && Math.abs(Math.abs(t.amount) - o.bill.amount) <= Math.max(1, o.bill.amount * 0.01)))))
-    .map(o => ({ name: o.bill.name, due: o.due_date, v: inDisp(o.bill.amount, o.bill.currency) }));
+    .map(o => ({ name: o.bill.name, due: o.due_date, category: billCat(o.bill), v: inDisp(o.bill.amount, o.bill.currency) }));
+}
+// Budget category for a bill: the one you picked, else the category its statement payments have, else a guess from the name.
+function billCat(b) {
+  if (b.category) return b.category;
+  const n = (b.name || '').toLowerCase();
+  const t = state.data.transactions.find(x => x.kind === 'spend' && (x.payee || '').toLowerCase() === n && x.category && x.category !== 'Other');
+  if (t) return t.category;
+  const c = classify({ description: b.name || '', amount: -1 }).category;
+  return c && c !== 'Other' ? c : 'Bills';
 }
 const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
 
@@ -90,7 +102,7 @@ function cycleSummary(cyc) {
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) invested -= v;
   }
-  for (const p of paidWithoutTx(cyc.start, cyc.end)) { spentBy.Bills = (spentBy.Bills || 0) + p.v; spent += p.v; }
+  for (const p of paidWithoutTx(cyc.start, cyc.end)) { spentBy[p.category] = (spentBy[p.category] || 0) + p.v; spent += p.v; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
   const occ = billOccurrences(state.data.bills, state.data.bill_events, cyc.start, { aheadDays: 40, lookbackDays: 0 }).filter(o => o.due_date <= cyc.end);
   const billsDue = occ.filter(o => o.state !== 'paid' && o.state !== 'skipped').reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
@@ -522,6 +534,8 @@ function billsView() {
 function freqLabel(b) {
   if (b.frequency === 'once') return `Once on ${fmtDate(b.start_date)}`;
   if (b.frequency === 'yearly') return `Yearly on ${fmtShort(b.start_date)}`;
+  if (b.frequency === 'half-yearly') return `Every 6 months from ${fmtShort(b.start_date)}`;
+  if (b.frequency === 'quarterly') return `Every 3 months from ${fmtShort(b.start_date)}`;
   const d = D(b.start_date).getDate();
   return `Monthly on the ${d}${ord(d)}`;
 }
@@ -535,6 +549,76 @@ function investTotals() {
   for (const i of state.data.investments) { total += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
   return { total, change: total - prev };
 }
+// ---------- Google Sheet + Gmail reminders ----------
+const sheetLinked = () => !!(settings().sheetUrl && settings().sheetToken);
+async function syncSheet({ quiet = false } = {}) {
+  if (state.sheetBusy) return;
+  if (!sheetLinked()) { if (!quiet) { location.hash = '#prefs'; toast('Add your sheet link first'); } return; }
+  state.sheetBusy = true; render();
+  try {
+    const data = await fetchSheet(settings().sheetUrl, settings().sheetToken);
+    const msgs = [];
+    if (data.investments) {
+      const { items, skipped } = sheetToInvestments(data.investments);
+      const r = await applySheet(store, state.data, items, today());
+      msgs.push(`${items.length} investments${r.added || r.changed || r.removed ? ` (${[r.added && `${r.added} new`, r.changed && `${r.changed} updated`, r.removed && `${r.removed} removed`].filter(Boolean).join(', ')})` : ''}`);
+      if (skipped.length) msgs.push(`skipped ${skipped.join(', ')}`);
+    } else if (data.investmentsError) msgs.push(`Investments: ${data.investmentsError}`);
+    if (data.suggestions) {
+      const rows = suggestionRows(data.suggestions);
+      // Reminders for a bill you already have under the same name don't need asking about.
+      const known = new Set(state.data.bills.map(b => b.name.toLowerCase()));
+      for (const r of rows) if (known.has(r.name.toLowerCase())) r.status = 'known';
+      if (rows.length) await store.insertMany('suggestions', rows);
+    } else if (data.mailError) msgs.push(`Gmail: ${data.mailError}`);
+    saveSettings({ sheetAt: new Date().toISOString() });
+    state.sheetBusy = false;
+    state.sugShown = false;
+    await refresh();
+    if (!quiet) toast(`Read ${msgs.join('; ')}`);
+  } catch (e) {
+    state.sheetBusy = false;
+    if (!quiet) { state.error = e.message || String(e); }
+    render();
+  }
+}
+// Read the sheet and Gmail by itself at most every 12 hours.
+function autoSheet() {
+  if (!sheetLinked() || state.autoSheetDone) return;
+  state.autoSheetDone = true;
+  const at = settings().sheetAt;
+  if (!at || Date.now() - new Date(at).getTime() > 12 * 3600e3) syncSheet({ quiet: true });
+}
+const pendingSuggestions = () => (state.data.suggestions || []).filter(s => s.status === 'new').sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+function showSuggestions() {
+  if (state.sugShown || document.querySelector('dialog[open]')) return;
+  const list = pendingSuggestions();
+  if (!list.length) return;
+  state.sugShown = true;
+  suggestionDialog(list[0], list.length);
+}
+function suggestionDialog(sg, total) {
+  const match = matchingBill(sg, state.data.bills);
+  const freq = sg.frequency === 'half-yearly' ? 'every 6 months' : sg.frequency === 'quarterly' ? 'every 3 months' : sg.frequency;
+  const next = () => { const rest = pendingSuggestions().filter(x => x.id !== sg.id); if (rest.length) suggestionDialog(rest[0], rest.length); };
+  const mark = status => store.update('suggestions', sg.id, { status });
+  openDialog(`<h2>Found in your email</h2>
+    ${total > 1 ? `<p class="xs muted">1 of ${total}</p>` : ''}
+    <div class="card"><b>${esc(sg.name)}</b><br>
+      <span class="big">${sg.amount ? esc(fmt(sg.amount, sg.currency)) : 'Amount not in the email'}</span><br>
+      <small class="muted">Due ${esc(fmtDate(sg.due_date))}${sg.due_date < today() ? ' (already passed)' : ''} · ${esc(freq)}${sg.category ? ` · ${esc(sg.category)}` : ''}</small></div>
+    ${sg.subject ? `<p class="sm muted">${esc(sg.source || '')}: “${esc(sg.subject)}”${sg.link ? ` <a href="${esc(sg.link)}" target="_blank" rel="noopener">Open email</a>` : ''}</p>` : ''}
+    ${match ? `<p class="sm">This may be your bill <b>${esc(match.name)}</b> (${esc(fmt(match.amount, match.currency))}). Ignore it if it's the same one.</p>` : ''}
+    <div class="actions wrap"><button class="primary" value="add">Add to Bills</button><button value="edit">Edit first</button><button value="ignore">Ignore</button><button value="cancel" formnovalidate>Later</button></div>`,
+  async btn => {
+    if (btn === 'ignore') { await mark('ignored'); return next(); }
+    const row = { name: sg.name, amount: sg.amount, currency: sg.currency, variable: sg.amount === null, frequency: sg.frequency || 'monthly', start_date: sg.due_date, account_id: null, active: true, notes: `From email: ${sg.subject || sg.source || ''}`.trim() };
+    if (sg.category) row.category = sg.category;
+    if (btn === 'add') { await withoutMissingCategory(row, x => store.insert('bills', x)); await mark('added'); toast(`${sg.name} added to Bills`); return next(); }
+    if (btn === 'edit') billDialog(row, async () => { await mark('added'); next(); });
+  });
+}
+
 function investView() {
   const inv = investTotals();
   const hist = {};
@@ -546,11 +630,12 @@ function investView() {
   const sum = cycleSummary(thisCycle());
   return `
     <section class="darkhead">
-      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}<button class="ghost" data-act="inv-new">${icon('plus', 16)} Add</button></div></div>
+      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}${sheetLinked() ? `<button class="ghost" data-act="sheet-sync" aria-label="Refresh from Google Sheet" title="Refresh from Google Sheet" ${state.sheetBusy ? 'disabled' : ''}>${state.sheetBusy ? '…' : '↻'}</button>` : ''}<button class="ghost" data-act="inv-new">${icon('plus', 16)} Add</button></div></div>
       <div class="sm dim">Household total · both of you</div>
       <div class="huge">${F(inv.total, { decimals: 0 })}</div>
       <div class="sm"><span class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</span> <span class="dim">since last values</span></div>
       ${series.length > 1 ? spark(series) : '<p class="sm dim">Update values each month and the trend line appears here.</p>'}
+      <div class="xs dim">${sheetLinked() ? (settings().sheetAt ? `From your Google Sheet · read ${esc(new Date(settings().sheetAt).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'Tap Refresh to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
     </section>
     ${Object.keys(byType).length ? `<section><h2 class="sm muted">Mix</h2>
       <div class="stack tall">${Object.entries(byType).map(([k, v]) => `<i style="width:${pct(v, inv.total)}%;background:${invColor(k)}"></i>`).join('')}</div>
@@ -558,7 +643,7 @@ function investView() {
     <div class="card flush">${state.data.investments.slice().sort((a, b) => inDisp(b.value, b.currency) - inDisp(a.value, a.currency)).map(i => {
       const ch = i.prev_value !== null && i.prev_value !== undefined ? i.value - i.prev_value : null;
       return `<button class="line2 full" data-act="inv-edit" data-id="${i.id}">
-        <span class="av" style="background:${personColor(i.owner)}">${esc(i.owner === 'Joint' ? 'J' : initial(i.owner))}</span>
+        <span class="av" style="background:${personColor(i.owner)}">${esc(!i.owner ? '•' : i.owner === 'Joint' ? 'J' : initial(i.owner))}</span>
         <span class="grow"><b>${esc(i.name)}</b><br><small class="muted">${esc(i.type || '')}${i.notes ? ` · ${esc(i.notes)}` : ''}${i.value_date ? ` · ${fmtShort(i.value_date)}` : ''}</small></span>
         <span class="right"><b>${money(i.value, i.currency)}</b>${ch ? `<br><small class="${ch >= 0 ? 'green' : 'red'} b">${esc(fmt(convert(ch, i.currency, disp()), disp(), { sign: true, decimals: 0 }))}</small>` : ''}</span></button>`;
     }).join('') || `<p class="empty pad">Add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold. Tap one to update its value whenever you get a statement.</p>`}</div>
@@ -753,6 +838,11 @@ function prefsView() {
       <div class="row"><span>Show amounts in</span>${curToggle()}</div>
       <div class="row"><span>1 MYR = ₹${rate().toFixed(2)} ${ri.manual ? '(your rate)' : '(daily)'}</span><button class="link" data-act="rate">Change</button></div>
       <div class="row"><span>Month starts on the ${startDay()}${ord(startDay())}</span><button class="link" data-act="start-day">Change</button></div></div>
+    <form class="card" data-form="sheet"><h2>Google Sheet</h2>
+      <p class="sm muted">Reads the Investment tab of your sheet, and bill and insurance reminders from your Gmail. Set up once per device: paste the Web app link and token from the script.</p>
+      <label>Web app link<input name="url" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off"></label>
+      <label>Token<input name="token" value="${esc(s.sheetToken)}" autocomplete="off"></label>
+      <div class="actions"><button class="primary">Save and read now</button>${s.sheetUrl ? '<button type="button" data-act="sheet-unlink">Unlink</button>' : ''}</div></form>
     <div class="card"><h2>Reminders</h2><p class="sm muted">Bills show as Needs funding ${REMIND_DAYS} days before they're due and stay until someone taps Account funded.</p>
       <div class="actions wrap">${'Notification' in window ? `<button data-act="notify">${Notification.permission === 'granted' ? 'Alerts on ✓' : 'Turn on alerts'}</button>` : ''}<button data-act="ics">Add bills to calendar</button></div></div>
     ${store.kind === 'local' ? `<div class="card"><h2>Data on this device</h2><p class="sm muted">Saved in this browser only until the shared version is set up.</p>
@@ -781,14 +871,23 @@ const curSel = (v = 'MYR') => `<select name="currency">${['MYR', 'INR'].map(c =>
 const acctSel = (v, label = 'Account') => `<label>${label}<select name="account_id"><option value="">None</option>${state.data.accounts.map(a => `<option value="${a.id}" ${v === a.id ? 'selected' : ''}>${esc(a.name)} (${a.currency})</option>`).join('')}</select></label>`;
 const ownerSel = v => `<select name="owner">${[...people(), 'Joint'].map(p => `<option ${v === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
 
-function billDialog(b = {}) {
+// Until the database has the bills.category column, save without it rather than fail.
+async function withoutMissingCategory(row, fn) {
+  try { return await fn(row); } catch (e) {
+    if (!/category/i.test(e.message || '')) throw e;
+    const { category, ...rest } = row; return fn(rest);
+  }
+}
+const FREQS = ['monthly', 'quarterly', 'half-yearly', 'yearly', 'once'];
+function billDialog(b = {}, onSaved) {
   openDialog(`<h2>${b.id ? 'Edit bill' : 'Add bill'}</h2>
     <label>Name<input name="name" value="${esc(b.name)}" required placeholder="e.g. Rent"></label>
     <div class="pair"><label>Amount<input name="amount" type="number" step="0.01" value="${esc(b.amount)}"></label><label>Currency${curSel(b.currency || disp())}</label></div>
     <label class="inline"><input type="checkbox" name="variable" ${b.variable ? 'checked' : ''}> Amount changes each time</label>
-    <div class="pair"><label>How often<select name="frequency">${['monthly', 'yearly', 'once'].map(f => `<option ${b.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+    <div class="pair"><label>How often<select name="frequency">${FREQS.map(f => `<option ${b.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
     <label>Next due<input name="start_date" type="date" value="${esc(b.start_date || today())}" required></label></div>
     ${acctSel(b.account_id, 'Fund from')}
+    <label>Budget category<select name="category">${[...new Set([...catNames(), 'Bills'])].map(c => `<option ${c === billCat(b) ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <label>Notes<textarea name="notes">${esc(b.notes)}</textarea></label>
     ${b.id ? `<label class="inline"><input type="checkbox" name="active" ${b.active !== false ? 'checked' : ''}> Active</label>
     ${state.data.bills.length > 1 ? `<fieldset class="stepsf"><legend>Merge another bill into this one</legend>
@@ -798,14 +897,14 @@ function billDialog(b = {}) {
       <small class="muted">Its past payments are grouped under this name, and future statements use it too.</small></fieldset>` : ''}` : ''}${btns(!!b.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('bills', b.id);
-    const row = { name: fd.name.trim(), amount: fd.amount === '' ? null : Number(fd.amount), currency: fd.currency, variable: !!fd.variable, frequency: fd.frequency, start_date: fd.start_date, account_id: fd.account_id || null, notes: fd.notes, active: b.id ? !!fd.active : true };
-    if (!b.id) return store.insert('bills', row);
+    const row = { name: fd.name.trim(), amount: fd.amount === '' ? null : Number(fd.amount), currency: fd.currency, variable: !!fd.variable, frequency: fd.frequency, start_date: fd.start_date, account_id: fd.account_id || null, category: fd.category || null, notes: fd.notes, active: b.id ? !!fd.active : true };
+    if (!b.id) { const r = await withoutMissingCategory(row, x => store.insert('bills', x)); if (onSaved) await onSaved(r); return; }
     const other = fd.merge && find('bills', fd.merge);
     if (other) {
       if (fd.mode === 'add' && other.amount) { row.amount = Math.round(((row.amount || 0) + convert(other.amount, other.currency, row.currency)) * 100) / 100; row.variable = row.variable || other.variable; }
       row.notes = [row.notes, `Merged with ${other.name}`].filter(Boolean).join('\n');
     }
-    await store.update('bills', b.id, row);
+    await withoutMissingCategory(row, x => store.update('bills', b.id, x));
     await renamePayee(b.name, row.name);
     if (other) {
       await renamePayee(other.name, row.name);
@@ -863,9 +962,10 @@ function txDialog(t = {}) {
 function invDialog(i = {}) {
   openDialog(`<h2>${i.id ? 'Update investment' : 'Add investment'}</h2>
     <label>Name<input name="name" value="${esc(i.name)}" required placeholder="e.g. EPF"></label>
-    <div class="pair"><label>Type<select name="type">${INV_TYPES.map(t => `<option ${i.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Whose${ownerSel(i.owner)}</label></div>
+    <div class="pair"><label>Type<select name="type">${[...new Set([...(i.type ? [i.type] : []), ...INV_TYPES])].map(t => `<option ${i.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label><label>Whose${ownerSel(i.owner)}</label></div>
     <div class="pair"><label>Value today<input name="value" type="number" step="0.01" value="${esc(i.value)}" required></label><label>Currency${curSel(i.currency || disp())}</label></div>
-    <label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label>${btns(!!i.id)}`,
+    <label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label>
+    ${i.sheet_key ? '<p class="xs muted">This comes from your Google Sheet. Change it there: Refresh replaces edits made here.</p>' : ''}${btns(!!i.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('investments', i.id);
     const value = Number(fd.value);
@@ -1086,6 +1186,8 @@ app.addEventListener('click', e => {
     plan: () => planDialog(),
     'tx-new': () => txDialog(), 'tx-edit': () => txDialog(find('transactions', id)),
     sms: () => smsDialog(),
+    'sheet-sync': () => syncSheet(),
+    'sheet-unlink': () => { saveSettings({ sheetUrl: '', sheetToken: '', sheetAt: null }); render(); },
     'inv-new': () => invDialog(), 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
@@ -1119,6 +1221,7 @@ app.addEventListener('submit', e => {
   const me = state.me.name;
   if (kind === 'login') store.signIn(fd.email, fd.password).then(refresh).catch(err => { state.error = err.message; render(); });
   else if (kind === 'task-quick') act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null }));
+  else if (kind === 'sheet') { saveSettings({ sheetUrl: fd.url.trim(), sheetToken: fd.token.trim() }); syncSheet(); }
   else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
   else if (kind === 'own') {
     const ownNames = fd.own.split('\n').map(s => s.trim()).filter(Boolean);

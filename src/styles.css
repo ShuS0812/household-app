@@ -283,3 +283,5 @@ table.mom { border-collapse: collapse; width: 100%; font-size: 13px; font-varian
 .steprow input[type=checkbox] { width: 22px; min-height: 22px; flex: none; accent-color: var(--brand); }
 .wkl { white-space: nowrap; font-size: 10.5px; }
 .wide-tile { width: 100%; }
+.line2 .grow { min-width: 0; white-space: normal; }
+.line2 .right { flex-shrink: 0; text-align: right; }

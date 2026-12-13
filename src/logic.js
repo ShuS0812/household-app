@@ -46,7 +46,7 @@ export function addMonths(iso, n, day) {
 
 /**
  * Due dates for a bill between fromISO and toISO (inclusive), never before bill.start_date.
- * bill.frequency: 'monthly' | 'yearly' | 'once'
+ * bill.frequency: 'monthly' | 'quarterly' | 'half-yearly' | 'yearly' | 'once'
  * bill.start_date: first due date (YYYY-MM-DD). Monthly bills repeat on its day of month.
  */
 export function dueDates(bill, fromISO, toISOStr) {
@@ -58,7 +58,7 @@ export function dueDates(bill, fromISO, toISOStr) {
     if (start >= fromISO && start <= toISOStr) out.push(start);
     return out;
   }
-  const step = bill.frequency === 'yearly' ? 12 : 1;
+  const step = { yearly: 12, 'half-yearly': 6, quarterly: 3 }[bill.frequency] || 1;
   const day = parseISO(start).getDate();
   // Jump close to the window, then walk forward.
   let i = 0;

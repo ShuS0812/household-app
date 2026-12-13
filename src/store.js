@@ -6,7 +6,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 
-export const TABLES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members'];
+export const TABLES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions'];
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
@@ -41,7 +41,8 @@ export class LocalStore {
   async insertMany(t, list) {
     if (!list.length) return [];
     const now = new Date().toISOString();
-    const made = list.map(row => ({ id: uid(), created_at: now, ...row }));
+    const have = new Set(this.read(t).map(r => r.key).filter(Boolean));
+    const made = list.filter(row => !row.key || !have.has(row.key)).map(row => ({ id: uid(), created_at: now, ...row }));
     this.write(t, [...this.read(t), ...made]); return made;
   }
   async remove(t, id) { this.write(t, this.read(t).filter(r => r.id !== id)); }

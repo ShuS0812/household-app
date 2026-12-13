@@ -37,7 +37,7 @@ create table if not exists bills (
   amount numeric(14,2),
   currency text not null default 'MYR',
   variable boolean default false,
-  frequency text not null default 'monthly' check (frequency in ('monthly','yearly','once')),
+  frequency text not null default 'monthly' check (frequency in ('monthly','quarterly','half-yearly','yearly','once')),
   start_date date not null,
   account_id uuid references accounts(id) on delete set null,
   notes text,
@@ -175,11 +175,28 @@ alter table tasks add column if not exists steps jsonb default '[]';
 alter table payee_rules add column if not exists rename_to text;
 alter table payee_rules alter column category drop not null;
 alter table members add column if not exists sms_token text unique default encode(gen_random_bytes(18), 'hex');
+alter table bills add column if not exists category text;
+alter table investments add column if not exists sheet_key text;
+alter table bills drop constraint if exists bills_frequency_check;
+alter table bills add constraint bills_frequency_check check (frequency in ('monthly','quarterly','half-yearly','yearly','once'));
+
+-- Bills and insurance premiums found in Gmail by the Google Sheet script, waiting for Add / Edit / Ignore.
+create table if not exists suggestions (
+  id uuid primary key default gen_random_uuid(),
+  key text unique not null,
+  kind text default 'bill',
+  name text, amount numeric(14,2), currency text default 'MYR', due_date date,
+  frequency text default 'monthly', category text,
+  source text, subject text, link text,
+  status text default 'new',                -- new | added | ignored | known
+  created_at timestamptz default now()
+);
+grant select, insert, update, delete on suggestions to authenticated;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log','push_subscriptions'] loop
+  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log','push_subscriptions','suggestions'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists household_all on %I', t);
     execute format('create policy household_all on %I for all to authenticated using (is_member()) with check (is_member())', t);
@@ -194,7 +211,7 @@ create policy members_read on members for select to authenticated using (is_memb
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log'] loop
+  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log','suggestions'] loop
     begin
       execute format('alter publication supabase_realtime add table %I', t);
     exception when duplicate_object then null;

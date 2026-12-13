@@ -21,7 +21,7 @@ function addMonths(s: string, n: number, day: number) {
 function dueDates(b: any, from: string, to: string) {
   const out: string[] = [];
   const day = Number(b.start_date.slice(8, 10));
-  const step = b.frequency === 'yearly' ? 12 : b.frequency === 'monthly' ? 1 : 0;
+  const step = ({ yearly: 12, 'half-yearly': 6, quarterly: 3, monthly: 1 } as Record<string, number>)[b.frequency] || 0;
   let d = b.start_date, i = 0;
   while (d <= to && i < 400) {
     if (d >= from) out.push(d);

@@ -1,0 +1,46 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sheetToInvestments, applySheet, suggestionRows, matchingBill } from '../src/sheet.js';
+import { LocalStore } from '../src/store.js';
+
+const rows = [
+  { type: 'Angel Investment', platform: 'Seedrs', kind: 'Angel Investment', inr: 44883, myr: 376, gbp: 98, current: 11698 },
+  { type: 'Asset Funding', platform: 'Digital', kind: 'SmartCrowd', inr: 22155, myr: 1000, current: 22155 },
+  { type: 'Old FD', platform: 'Bank', kind: 'FD', inr: 50000, withdrawn: 'Y' },
+  { type: 'Malaysia gold', platform: 'Public Gold', kind: 'Gold', myr: 2000 },
+  { type: '', platform: '' },
+];
+
+test('sheet rows become investments: current value first, withdrawn skipped', () => {
+  const { items, skipped } = sheetToInvestments(rows);
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.map(i => [i.name, i.value, i.currency, i.type]), [
+    ['Angel Investment', 11698, 'INR', 'Angel Investment'], ['Asset Funding', 22155, 'INR', 'SmartCrowd'], ['Malaysia gold', 2000, 'MYR', 'Gold']]);
+  assert.match(skipped[0], /Old FD/);
+  assert.equal(items[0].notes, 'Seedrs · -74% on money put in');
+});
+
+test('refresh updates changed values, keeps history and removes rows gone from the sheet', async () => {
+  globalThis.localStorage ??= { s: {}, getItem(k) { return this.s[k] ?? null; }, setItem(k, v) { this.s[k] = v; } };
+  const store = new LocalStore('t1:');
+  const load = async () => ({ investments: await store.list('investments'), investment_values: await store.list('investment_values') });
+  let r = await applySheet(store, await load(), sheetToInvestments(rows).items, '2026-12-01');
+  assert.deepEqual(r, { added: 3, changed: 0, removed: 0 });
+  const next = [{ ...rows[0], current: 12000 }, rows[1]];
+  r = await applySheet(store, await load(), sheetToInvestments(next).items, '2026-12-13');
+  assert.deepEqual(r, { added: 0, changed: 1, removed: 1 });
+  const inv = await store.list('investments');
+  const seedrs = inv.find(i => i.name === 'Angel Investment');
+  assert.equal(seedrs.value, 12000); assert.equal(seedrs.prev_value, 11698);
+  assert.equal((await store.list('investment_values')).filter(v => v.investment_id === seedrs.id).length, 2);
+  store.channel?.close();
+});
+
+test('email suggestions: rows and matching an existing bill', () => {
+  const s = suggestionRows([{ key: 'gmail|tata aia life …1300|2026-12-26', name: 'Tata AIA Life …1300', amount: 19444, currency: 'INR', due_date: '2026-12-26', frequency: 'monthly', category: 'Insurance' }, { name: 'no key' }]);
+  assert.equal(s.length, 1);
+  assert.equal(s[0].status, 'new');
+  const bills = [{ name: 'Policybazaar', amount: 19444, currency: 'INR' }, { name: 'Rent', amount: 5000, currency: 'MYR' }];
+  assert.equal(matchingBill(s[0], bills).name, 'Policybazaar');
+  assert.equal(matchingBill({ name: 'LIC …8724', amount: 14945, currency: 'INR' }, bills), null);
+});
