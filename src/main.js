@@ -26,7 +26,7 @@ const fmtDate = iso => iso ? D(iso).toLocaleDateString('en-MY', { weekday: 'shor
 const fmtShort = iso => iso ? D(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
 // Preferences that change the numbers (month start, your names for own transfers, your exchange rate) are shared
 // between all devices through a 'setting' row in the suggestions table. The rest stays on this device.
-const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate'];
+const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate', 'invNames'];
 const PREFS_KEY = 'setting|prefs';
 const localSettings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
 const prefsRow = () => (state.data.suggestions || []).find(r => r.key === PREFS_KEY);
@@ -69,7 +69,18 @@ const people = () => {
   return settings().names || ['Shu', 'Partner'];
 };
 const initial = n => (n || '?').trim()[0]?.toUpperCase() || '?';
-const personColor = n => (people().indexOf(n) === 1 ? 'var(--blue)' : people().indexOf(n) === 0 ? 'var(--brand)' : 'var(--grey)');
+// Each person's colour: Shu blue, Trip pink (by name; otherwise first person blue, second pink).
+const personIdx = n => { if (!n) return -1; if (/^shu/i.test(n)) return 0; if (/^trip/i.test(n)) return 1; return people().indexOf(n); };
+const personColor = n => (personIdx(n) === 0 ? 'var(--blue)' : personIdx(n) === 1 ? 'var(--pink)' : 'var(--grey)');
+// Group items by who added them: one section per person, the rest last.
+function byAdder(list, render) {
+  const groups = people().slice(0, 2).map(n => [n, []]), other = [];
+  for (const x of list) { const i = personIdx(x.created_by_name); (i >= 0 && groups[i] ? groups[i][1] : other).push(x); }
+  if (other.length) groups.push(['Added earlier', other]);
+  return groups.filter(g => g[1].length).map(([n, l]) => `<h2 class="sm who"><span class="dot" style="background:${personColor(n)}"></span>${esc(n)}</h2>${l.map(render).join('')}`).join('');
+}
+const pname = n => `<b style="color:${personColor(n)}">${esc(n || '')}</b>`;
+const adderStyle = t => `style="border-left:4px solid ${personColor(t.created_by_name)}"`;
 const acct = id => state.data.accounts.find(a => a.id === id);
 const find = (t, id) => state.data[t].find(r => r.id === id);
 const today = () => todayISO();
@@ -682,6 +693,9 @@ function shortAmt(v, cur = disp()) {
 }
 // India or Malaysia: saved from the sheet; for older rows and ones added by hand, worked out the same way.
 const invCountry = i => i.country || countryOf({ type: i.type || i.name, platform: i.notes || '', myr: i.currency === 'MYR' ? 1 : null });
+// Your own names for sheet types and platforms (shared between devices, kept on every refresh).
+const invNames = () => settings().invNames || {};
+const invLabel = k => invNames()[k] || k;
 const COUNTRIES = [{ c: 'India', color: '#E08A2E' }, { c: 'Malaysia', color: '#2F6BD8' }];
 function investView() {
   const all = state.data.investments;
@@ -740,10 +754,10 @@ function investView() {
     </section>` : ''}
     ${rows.length ? `<section class="card"><div class="row"><h2>Where it is${cf ? ` · ${esc(cf)}` : ''}</h2>${cf ? `<button class="link sm" data-act="inv-country" data-c="">Show all</button>` : ''}</div><p class="xs muted">By type · bar = value · % = gain on money put in</p>
       <div class="hbars" role="list">${rows.map(r => `<details class="hb" role="listitem"><summary>
-        <span class="hbl">${esc(r.k)}</span>
-        <span class="hbt"><i style="width:${Math.max(1.5, (r.v / max) * 100).toFixed(1)}%" title="${esc(r.k)}: ${esc(fmt(r.v, disp(), { decimals: 0 }))}"></i></span>
+        <span class="hbl">${esc(invLabel(r.k))}</span>
+        <span class="hbt"><i style="width:${Math.max(1.5, (r.v / max) * 100).toFixed(1)}%" title="${esc(invLabel(r.k))}: ${esc(fmt(r.v, disp(), { decimals: 0 }))}"></i></span>
         <span class="hbv"><b>${esc(shortAmt(r.v))}</b><small class="muted">${Math.round((r.v / (shownTotal || 1)) * 100)}%${r.g !== null ? ` · <span class="${r.g >= 0 ? 'green' : 'red'}">${pctTxt(r.g)}</span>` : ''}</small></span></summary>
-        <div class="hbd">${r.list.map(i => `<button class="line2 full" data-act="inv-edit" data-id="${i.id}"><span class="grow"><b>${esc(i.notes || i.name)}</b> <small class="ctag ${invCountry(i) === 'India' ? 'in' : 'my'}">${invCountry(i) === 'India' ? 'India' : 'Malaysia'}</small>${Number(i.invested) > 0 ? `<br><small class="muted">put in ${esc(shortAmt(inDisp(i.invested, i.currency)))} · <span class="${val(i) >= inDisp(i.invested, i.currency) ? 'green' : 'red'}">${pctTxt((i.value - i.invested) / i.invested)}</span></small>` : ''}</span><span class="right"><b>${money(i.value, i.currency)}</b></span></button>`).join('')}</div>
+        <div class="hbd"><button class="link hbren" data-act="inv-rename" data-k="${esc(r.k)}">✎ Rename "${esc(invLabel(r.k))}"</button>${r.list.map(i => `<button class="line2 full" data-act="inv-edit" data-id="${i.id}"><span class="grow"><b>${esc(invLabel(i.notes || i.name))}</b> <small class="ctag ${invCountry(i) === 'India' ? 'in' : 'my'}">${invCountry(i) === 'India' ? 'India' : 'Malaysia'}</small>${Number(i.invested) > 0 ? `<br><small class="muted">put in ${esc(shortAmt(inDisp(i.invested, i.currency)))} · <span class="${val(i) >= inDisp(i.invested, i.currency) ? 'green' : 'red'}">${pctTxt((i.value - i.invested) / i.invested)}</span></small>` : ''}</span><span class="right"><b>${money(i.value, i.currency)}</b></span></button>`).join('')}</div>
       </details>`).join('')}</div></section>` : `<p class="empty pad">Link your Google Sheet in Settings, or add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold by hand.</p>`}
     ${Object.keys(fam).length ? `<section class="card"><h2>Family</h2><p class="xs muted">Kept in your sheet, not in the total above</p>
       ${Object.entries(fam).map(([o, list]) => `<div class="row"><span><b>${esc(o)}</b><br><small class="muted">${esc(list.map(i => i.notes || i.name).join(', '))}</small></span><span class="right"><b>${esc(shortAmt(list.reduce((s, i) => s + val(i), 0)))}</b></span></div>`).join('')}</section>` : ''}
@@ -759,12 +773,12 @@ function spark(vals) {
 function taskItem(t) {
   const overdue = t.due_date && t.due_date < today() && !t.done;
   const meta = [t.due_date ? `<span class="${overdue ? 'red' : ''}">${fmtShort(t.due_date)}</span>` : '', t.repeat && t.repeat !== 'none' ? t.repeat : '',
-    t.done ? `Done by ${esc(t.done_by || '')}` : t.last_done_by ? `Last done by ${esc(t.last_done_by)}` : t.created_by_name ? `Added by ${esc(t.created_by_name)}` : ''].filter(Boolean).join(' · ');
+    t.done ? `Done by ${pname(t.done_by)}` : t.last_done_by ? `Last done by ${pname(t.last_done_by)}` : t.created_by_name ? `Added by ${pname(t.created_by_name)}` : ''].filter(Boolean).join(' · ');
   const who = t.assignee && t.assignee !== 'Anyone' ? t.assignee : null;
-  return `<div class="card task ${t.done ? 'done' : ''}">
+  return `<div class="card task ${t.done ? 'done' : ''}" ${adderStyle(t)}>
     <div class="yn" role="group" aria-label="Done?"><button class="${t.done ? 'on yes' : ''}" data-act="task-yes" data-id="${t.id}" aria-pressed="${!!t.done}">Yes</button><button class="${!t.done ? 'on no' : ''}" data-act="task-no" data-id="${t.id}" aria-pressed="${!t.done}">No</button></div>
     <button class="grow plain" data-act="task-edit" data-id="${t.id}"><span class="t">${esc(t.title)}</span>${meta ? `<small class="muted">${meta}</small>` : ''}${stepsBar(t)}</button>
-    <span class="av sm" style="background:${who ? personColor(who) : 'var(--grey)'}" title="${esc(who || 'Anyone')}">${who ? esc(initial(who)) : '+'}</span></div>`;
+    ${t.done ? `<button class="ghost del" data-act="task-del" data-id="${t.id}" aria-label="Delete ${esc(t.title)}" title="Delete">${icon('x', 16)}</button>` : `<span class="av sm" style="background:${who ? personColor(who) : 'var(--grey)'}" title="${esc(who || 'Anyone')}">${who ? esc(initial(who)) : '+'}</span>`}</div>`;
 }
 function stepsBar(t) {
   const st = t.steps || [];
@@ -784,7 +798,7 @@ const fmtNum = n => Number(n || 0).toLocaleString('en-MY', { maximumFractionDigi
 function habitsTab() {
   const t0 = today();
   const list = habits();
-  return `${list.map(h => {
+  return `${byAdder(list, h => {
     const target = Number(h.target) || 1, unit = h.unit || 'times';
     const tot = habitTotal(h, t0);
     const days = Array.from({ length: 7 }, (_, i) => addDays(t0, i - 6));
@@ -793,14 +807,14 @@ function habitsTab() {
     const hit = vals.filter(v => v >= target).length;
     const quick = unit === 'steps' ? [1000, 5000] : unit === 'km' ? [1, 5] : unit === 'minutes' ? [10, 30] : [1];
     const who = h.assignee && h.assignee !== 'Anyone' ? h.assignee : null;
-    return `<section class="card habit">
+    return `<section class="card habit" ${adderStyle(h)}>
       <div class="row"><button class="plain grow" data-act="habit-edit" data-id="${h.id}"><b>${esc(h.title)}</b><br><small class="muted">${who ? `${esc(who)} · ` : ''}goal ${fmtNum(target)} ${esc(unit)} a day${streak ? ` · 🔥 ${streak} day${streak > 1 ? 's' : ''}` : ''}</small></button>
         <span class="right"><b class="${tot >= target ? 'green' : ''}">${fmtNum(tot)}</b><br><small class="muted">of ${fmtNum(target)}</small></span></div>
       <div class="bar"><i style="width:${Math.min(100, pct(tot, target))}%"></i></div>
       <div class="hweek">${days.map((d, i) => `<span title="${esc(fmtShort(d))}: ${fmtNum(vals[i])}"><i class="${vals[i] >= target ? 'hit' : ''}" style="height:${Math.max(3, Math.min(1, vals[i] / target) * 36)}px"></i><small class="xs muted">${'SMTWTFS'[D(d).getDay()]}</small></span>`).join('')}<small class="xs muted hsum">${hit}/7 days</small></div>
       <div class="actions wrap">${quick.map(q => `<button class="chip" data-act="habit-add" data-id="${h.id}" data-n="${q}">+${fmtNum(q)}</button>`).join('')}<button class="chip" data-act="habit-log" data-id="${h.id}">Enter today's ${esc(unit)}</button></div>
     </section>`;
-  }).join('') || `<p class="empty">Add something you want to do regularly, like walking 8,000 steps or running 3 km.</p>`}
+  }) || `<p class="empty">Add something you want to do regularly, like walking 8,000 steps or running 3 km.</p>`}
     <button class="chip" data-act="habit-new">${icon('plus', 14)} New habit</button>
     <details class="card sm"><summary><b>Steps from your iPhone automatically</b></summary>
       <p>A website can't read Apple Health directly, but an iPhone Shortcut can send today's steps here. In the Shortcuts app: Automation → Time of Day (e.g. 9 pm, Run Immediately) →
@@ -810,18 +824,18 @@ function habitsTab() {
 
 function shopTab() {
   const lists = shopLists();
-  return `${lists.map(l => {
+  return `${byAdder(lists, l => {
     const items = l.steps || [];
     const left = items.filter(x => !x.done), got = items.filter(x => x.done);
-    return `<section class="card shop">
+    return `<section class="card shop" ${adderStyle(l)}>
       <div class="row"><button class="plain grow" data-act="shop-edit" data-id="${l.id}"><b>${esc(l.title)}</b><br><small class="muted">${left.length} to buy${got.length ? ` · ${got.length} bought` : ''}</small></button>
         ${got.length ? `<button class="link sm" data-act="shop-clear" data-id="${l.id}">Clear bought</button>` : ''}</div>
       <ul class="items">${[...left, ...got].map(x => { const i = items.indexOf(x); return `<li class="${x.done ? 'got' : ''}">
-        <span class="grow">${esc(x.t)}${x.done && x.by ? ` <small class="muted">· ${esc(x.by)}</small>` : ''}</span>
+        <span class="grow">${x.who ? `<span class="dot" style="background:${personColor(x.who)}" title="Added by ${esc(x.who)}"></span> ` : ''}${esc(x.t)}${x.done && x.by ? ` <small class="muted">· ${esc(x.by)}</small>` : ''}</span>
         <span class="yn" role="group" aria-label="Bought?"><button class="${x.done ? 'on yes' : ''}" data-act="item-yes" data-id="${l.id}" data-i="${i}" aria-pressed="${!!x.done}">Yes</button><button class="${!x.done ? 'on no' : ''}" data-act="item-no" data-id="${l.id}" data-i="${i}" aria-pressed="${!x.done}">No</button></span></li>`; }).join('')}</ul>
       <form class="quick" data-form="item-add" data-id="${l.id}"><label class="grow"><span class="sr">Add item</span><input name="t" placeholder="Add an item…" required autocomplete="off"></label><button>Add</button></form>
     </section>`;
-  }).join('') || `<p class="empty">Make a list, like "Kids" or "Groceries", and tick items Yes as they're bought.</p>`}
+  }) || `<p class="empty">Make a list, like "Kids" or "Groceries", and tick items Yes as they're bought.</p>`}
     <button class="chip" data-act="shop-new">${icon('plus', 14)} New list</button>`;
 }
 
@@ -1138,7 +1152,7 @@ function shopDialog(l = {}) {
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', l.id);
     if (l.id) return store.update('tasks', l.id, { title: fd.title.trim() });
-    const steps = (fd.items || '').split('\n').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false }));
+    const steps = (fd.items || '').split('\n').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false, who: state.me.name }));
     return store.insert('tasks', { title: fd.title.trim(), kind: 'shop', steps, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: state.me.name });
   });
 }
@@ -1176,13 +1190,23 @@ function txDialog(t = {}) {
   });
 }
 
+function invRename(k) {
+  openDialog(`<h2>Rename</h2><p class="sm muted">In your sheet: <b>${esc(k)}</b>. The app shows your name instead, on every phone, and keeps it each time it reads the sheet.</p>
+    <label>Show as<input name="n" value="${esc(invNames()[k] || '')}" placeholder="${esc(k)}" autocomplete="off"></label>
+    <p class="xs muted">Leave empty to use the sheet's name.</p>${btns(false)}`,
+  async (_b, fd) => {
+    const names = { ...invNames() }, n = (fd.n || '').trim();
+    if (n && n !== k) names[k] = n; else delete names[k];
+    saveSettings({ invNames: names }); render();
+  });
+}
 function invDialog(i = {}) {
   openDialog(`<h2>${i.id ? 'Update investment' : 'Add investment'}</h2>
     <label>Name<input name="name" value="${esc(i.name)}" required placeholder="e.g. EPF"></label>
     <div class="pair"><label>Type<select name="type">${[...new Set([...(i.type ? [i.type] : []), ...INV_TYPES])].map(t => `<option ${i.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label><label>Whose${ownerSel(i.owner)}</label></div>
     <div class="pair"><label>Value today<input name="value" type="number" step="0.01" value="${esc(i.value)}" required></label><label>Currency${curSel(i.currency || disp())}</label></div>
     <div class="pair"><label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label><label>Money from<select name="country">${COUNTRIES.map(({ c }) => `<option ${invCountry(i.id ? i : { currency: i.currency || disp() }) === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
-    ${i.sheet_key ? '<p class="xs muted">This comes from your Google Sheet. Change it there: Refresh replaces edits made here.</p>' : ''}${btns(!!i.id)}`,
+    ${i.sheet_key ? `<p class="xs muted">This comes from your Google Sheet. Change it there: Refresh replaces edits made here. To show it under another name, open it in Invest and tap Rename.</p>` : ''}${btns(!!i.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('investments', i.id);
     const value = Number(fd.value);
@@ -1417,6 +1441,7 @@ app.addEventListener('click', e => {
       if (t.repeat && t.repeat !== 'none') await store.update('tasks', id, { due_date: nextTaskDue(t, today()), last_done_by: me, last_done_at: now, done: false });
       else await store.update('tasks', id, { done: true, done_by: me, done_at: now });
     }),
+    'task-del': () => act(async () => { const t = find('tasks', id); await store.remove('tasks', id); toast(`Deleted "${t?.title || 'to-do'}"`); }),
     'task-no': () => act(async () => {
       const t = find('tasks', id);
       if (!t.done) return;
@@ -1446,7 +1471,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
+    'inv-new': () => invDialog(), 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
     export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),
@@ -1480,7 +1505,7 @@ app.addEventListener('submit', e => {
   if (kind === 'login') store.signIn(fd.email, fd.password).then(refresh).catch(err => { state.error = err.message; render(); });
   else if (kind === 'item-add') {
     const l = find('tasks', form.dataset.id);
-    const items = fd.t.split(',').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false }));
+    const items = fd.t.split(',').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false, who: state.me.name }));
     form.reset();
     l.steps = [...(l.steps || []), ...items]; render();
     act(() => store.update('tasks', l.id, { steps: l.steps }));

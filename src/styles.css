@@ -9,7 +9,7 @@
   --bg: #F7F6F2; --card: #fff; --ink: #15201B; --muted: #5E6661; --line: #E4E2DA; --track: #E9E7E0;
   --brand: #1F5C4D; --brand-dark: #163F35; --coral: #D9472B; --coral-bg: #FCE9E4; --coral-ink: #A3301A;
   --blue: #2F6BD8; --slate: #8A93A6; --grey: #A9AFAB; --mint: #7FE0B4; --salmon: #FF9C85; --amber: #B7791F;
-  --green: #1E7D4F; --green-bg: #E3F3EA; --dark: #15201B; --dim: #B9C3BE;
+  --pink: #D63384; --green: #1E7D4F; --green-bg: #E3F3EA; --dark: #15201B; --dim: #B9C3BE;
   --head: 'Space Grotesk', Inter, system-ui, sans-serif;
   --tabs-h: calc(64px + env(safe-area-inset-bottom));
   color-scheme: light;
@@ -324,3 +324,7 @@ details.card code { word-break: break-all; font-size: 12px; }
 .crow .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .ctag { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .ctag.in { border-color: #E08A2E; } .ctag.my { border-color: #2F6BD8; }
+h2.who { display: flex; align-items: center; gap: 6px; margin: 14px 0 6px; color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
+.task .del { color: var(--muted); padding: 6px; }
+.hbren { font-size: 12px; margin: 6px 0 4px 10px; }
