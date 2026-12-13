@@ -1100,6 +1100,11 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+// After a new version is deployed, old pages can't load parts of the old one: reload once to pick up the new version.
+window.addEventListener('vite:preloadError', e => {
+  try { if (sessionStorage.getItem('hh:reloaded') === String(Math.floor(Date.now() / 60000))) return; sessionStorage.setItem('hh:reloaded', String(Math.floor(Date.now() / 60000))); } catch {}
+  e.preventDefault(); location.reload();
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(notifyDueBills, 60 * 60 * 1000);
 
