@@ -946,7 +946,7 @@ function reviewView() {
 }
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
-  return [...new Set([...(p?.categories || DEFAULT_CATEGORIES).map(c => c.name), 'Rent & home', 'Insurance', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
+  return [...new Set([...(p?.categories || DEFAULT_CATEGORIES).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
 }
 
 // ---------- Settings ----------
@@ -1275,7 +1275,7 @@ async function importStatements(files) {
   await store.insertMany('transactions', fresh);
   const existing = new Set(state.data.bills.map(b => b.name.toLowerCase()));
   result.bills = detectBills([...state.data.transactions, ...fresh], today()).filter(b => !existing.has(b.name.toLowerCase())).slice(0, 25)
-    .map(b => ({ ...b, pre: b.months >= 4 && !/Shopping|Eating out|Groceries|Car & transport|Health|Travel/.test(b.category) }));
+    .map(b => ({ ...b, pre: b.nach || b.months >= 4 && !/Shopping|Eating out|Groceries|Car & transport|Health|Travel/.test(b.category) }));
   state.busy = null;
   state.importResult = result;
   await refresh();

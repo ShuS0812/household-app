@@ -9,6 +9,8 @@ const RULES = [
   ['Credit card', 'transfer', /PYMT TO CCARD|CARD PAYMENT|CCARD/i, 'Credit card payment'],
   ['Investments', 'invest', /EBA\/EQ TRADE|REDEMPTION POOL|MOOMOO|PUBLIC GOLD|RAKUTEN TRADE|STASHAWAY|VERSA|ASNB|\bASB\b|EBA\/MFP|MUTUAL ?FUND|SBIMF|CAMS|\bPPF\b|INDIANESIGN|ZERODHA|GROWW|TICKERTAPE|PACIFIC TRUSTEES|\bBSE\b|ICCL|INDIAN CLEARING/i, null],
   ['Income', 'income', /DIV\d|INTDIV|FNLDIV|DIV20|SALARY|DELIVERY HERO|CREDIT INTEREST|INCENTIVE CR|DIVIDEND|INT\.PD|INTEREST/i, null],
+  ['NACH auto-debits', 'spend', /INDIANESIGN|\bNACH\b|ACH\/TP ACH|\bECS\/(?!RTN)/i, null],
+  ['Bank charges', 'spend', /ECSRTN|ECS RETURN|NACH RETURN|PINS (PENDING|CHARGES)|AMC PINS|PENAL CHARGES|^[SC]GST\d/i, null],
   ['Rent & home', 'spend', /TONG TAKE LEE|RENT|SDB PROPERTIES|MALAKOFF|COWAY|WONDERBOYS|CLEANING|ECO MART|INDAH WATER|AIR SELANGOR|TNB|TENAGA/i, null],
   ['Insurance', 'spend', /SBI LIFE|LIFE INSUR|AIA|ALLIANZ|PRUDENTIAL|POLICYBAZA|\bLIC\b|LIFE INSURANCE|GREAT EASTERN|ZURICH|ETIQA|TAKAFUL/i, null],
   ['Car & transport', 'spend', /HIRE PURCHASE|PETRONAS|SHELL|PETRON|CALTEX|BHP|PARKING|CARPARK|VALET|TOLL|TNG-EWALLET|TOUCH ?N ?GO|GRABPAY|GRAB(?!FOOD)|MRT|LRT|KTM|UBER|MGS FORD/i, null],
@@ -46,7 +48,7 @@ export function payeeName(desc) {
   for (const [re, n] of NICE) if (re.test(up)) return n;
   if (/FPXPAY\s+([A-Z0-9 &().'-]+)/.test(up)) return clean(up.match(/FPXPAY\s+([A-Z0-9 &().'-]+)/)[1]);
   if (/^UPI\//.test(up) || /\bUPI\//.test(up)) { const p = up.replace(/\s*\|\s*/g, ' ').split('UPI/')[1].split('/'); return clean(p[0]); }
-  if (/ACH\/TP ACH/.test(up)) { const rest = up.replace(/ACH\/TP ACH\s*\|?\s*/g, '').trim(); if (rest) return clean(rest.split(/[/|]/)[0]); }
+  if (/ACH\/TP ACH/.test(up)) { const rest = up.replace(/ACH\/TP ACH\s*\|?\s*/g, '').trim(); if (rest && !/^ACH\b/.test(rest)) return clean(rest.split(/[/|]/)[0]); return 'NACH auto-debit'; }
   if (/ACH\/([^/]+)/.test(up)) return clean(up.match(/ACH\/([^/]+)/)[1]);
   const parts = desc.split(/\s*\|\s*|\s{2,}/).map(s => s.replace(/\*+$/, '').trim()).filter(Boolean);
   for (const p of parts.slice(1)) if (!NOISE.test(p) && /[A-Za-z]{3}/.test(p)) return clean(p);
@@ -91,6 +93,7 @@ export function txKey(account, t) {
  * Find repeating payments in classified transactions -> bill suggestions.
  * Groups by account + payee; needs 2+ different months with roughly monthly spacing.
  */
+const NACH = /INDIANESIGN|\bNACH\b|ACH\/TP ACH|\bECS\/(?!RTN)/i;
 export function detectBills(txs, today) {
   const groups = new Map();
   for (const t of txs) {
@@ -103,6 +106,9 @@ export function detectBills(txs, today) {
   for (const list of groups.values()) {
     if (!list[0].payee) continue;
     const months = [...new Set(list.map(t => t.date.slice(0, 7)))].sort();
+    // NACH / ACH mandates are recurring by definition (Shu: "anything which is NACH is recurring").
+    const nach = list.some(t => NACH.test(t.description || '') || t.category === 'NACH auto-debits');
+    if (!nach) {
     if (months.length < 2) continue;
     const amts = list.map(t => -t.amount);
     const stable = (Math.max(...amts) - Math.min(...amts)) / Math.max(...amts) < 0.15;
@@ -113,6 +119,7 @@ export function detectBills(txs, today) {
     const idx = months.map(m => +m.slice(0, 4) * 12 + +m.slice(5, 7));
     const gaps = idx.slice(1).map((v, i) => v - idx[i]);
     if (gaps.filter(g => g === 1).length < Math.max(1, Math.floor(gaps.length / 2))) continue;
+    }
     const perMonth = months.map(m => list.filter(t => t.date.startsWith(m)).reduce((s, t) => s - t.amount, 0));
     const sorted = [...perMonth].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
@@ -125,7 +132,7 @@ export function detectBills(txs, today) {
     do { m++; if (m > 12) { m = 1; y++; } const dim = new Date(y, m, 0).getDate(); next = `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, dim)).padStart(2, '0')}`; } while (next < today);
     const t0 = list[0];
     out.push({ name: t0.payee, account_id: t0.account_id, currency: t0.currency, category: t0.category, amount: Math.round(median * 100) / 100,
-      min: sorted[0], max: sorted.at(-1), variable, day, nextDue: next, months: months.length, kind: t0.kind });
+      min: sorted[0], max: sorted.at(-1), variable, day, nextDue: next, months: months.length, kind: t0.kind, nach });
   }
-  return out.sort((a, b) => b.months - a.months || b.amount - a.amount);
+  return out.sort((a, b) => (b.nach ? 1 : 0) - (a.nach ? 1 : 0) || b.months - a.months || b.amount - a.amount);
 }
