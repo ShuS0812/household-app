@@ -790,11 +790,28 @@ function billDialog(b = {}) {
     <label>Next due<input name="start_date" type="date" value="${esc(b.start_date || today())}" required></label></div>
     ${acctSel(b.account_id, 'Fund from')}
     <label>Notes<textarea name="notes">${esc(b.notes)}</textarea></label>
-    ${b.id ? `<label class="inline"><input type="checkbox" name="active" ${b.active !== false ? 'checked' : ''}> Active</label>` : ''}${btns(!!b.id)}`,
+    ${b.id ? `<label class="inline"><input type="checkbox" name="active" ${b.active !== false ? 'checked' : ''}> Active</label>
+    ${state.data.bills.length > 1 ? `<fieldset class="stepsf"><legend>Merge another bill into this one</legend>
+      <select name="merge" aria-label="Bill to merge"><option value="">Don't merge</option>${state.data.bills.filter(x => x.id !== b.id).sort((x, y) => x.name.localeCompare(y.name)).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(fmt(x.amount, x.currency))}</option>`).join('')}</select>
+      <label class="inline"><input type="radio" name="mode" value="add" checked> Add its amount to this one (e.g. instalment + interest)</label>
+      <label class="inline"><input type="radio" name="mode" value="keep"> Keep this amount (it was a duplicate)</label>
+      <small class="muted">Its past payments are grouped under this name, and future statements use it too.</small></fieldset>` : ''}` : ''}${btns(!!b.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('bills', b.id);
     const row = { name: fd.name.trim(), amount: fd.amount === '' ? null : Number(fd.amount), currency: fd.currency, variable: !!fd.variable, frequency: fd.frequency, start_date: fd.start_date, account_id: fd.account_id || null, notes: fd.notes, active: b.id ? !!fd.active : true };
-    return b.id ? store.update('bills', b.id, row) : store.insert('bills', row);
+    if (!b.id) return store.insert('bills', row);
+    const other = fd.merge && find('bills', fd.merge);
+    if (other) {
+      if (fd.mode === 'add' && other.amount) { row.amount = Math.round(((row.amount || 0) + convert(other.amount, other.currency, row.currency)) * 100) / 100; row.variable = row.variable || other.variable; }
+      row.notes = [row.notes, `Merged with ${other.name}`].filter(Boolean).join('\n');
+    }
+    await store.update('bills', b.id, row);
+    await renamePayee(b.name, row.name);
+    if (other) {
+      await renamePayee(other.name, row.name);
+      for (const e of state.data.bill_events.filter(x => x.bill_id === other.id)) await store.remove('bill_events', e.id);
+      await store.remove('bills', other.id);
+    }
   });
 }
 
@@ -899,7 +916,19 @@ function smsDialog() {
 
 // ---------- imports ----------
 const ownOpts = () => ({ ownNames: settings().ownNames || [] });
-const applyRules = t => { const r = state.data.payee_rules.find(x => x.payee === t.payee); return r ? { ...t, category: r.category, kind: r.kind } : t; };
+const applyRules = t => {
+  const r = state.data.payee_rules.find(x => x.payee === t.payee);
+  return r ? { ...t, payee: r.rename_to || t.payee, category: r.category || t.category, kind: r.kind || t.kind } : t;
+};
+// Rename a payee on past transactions and remember it for future imports.
+async function renamePayee(from, to) {
+  if (!from || !to || from === to) return;
+  for (const t of state.data.transactions.filter(x => x.payee === from)) await store.update('transactions', t.id, { payee: to });
+  const ex = state.data.payee_rules.find(r => r.payee === from);
+  if (ex) await store.update('payee_rules', ex.id, { rename_to: to });
+  else await store.insert('payee_rules', { payee: from, rename_to: to, category: null, kind: null });
+  for (const r of state.data.payee_rules.filter(x => x.rename_to === from)) await store.update('payee_rules', r.id, { rename_to: to });
+}
 const billish = t => /Rent|Insurance|Subscriptions/.test(t.category);
 
 function smsToItems(text) {

@@ -135,7 +135,8 @@ create table if not exists inbox (
 create table if not exists payee_rules (
   id uuid primary key default gen_random_uuid(),
   payee text not null,
-  category text not null,
+  rename_to text,                          -- show this payee under another name (merged bills)
+  category text,
   kind text,
   created_at timestamptz default now()
 );
@@ -171,6 +172,8 @@ alter table transactions add column if not exists kind text default 'spend';
 alter table budget_plans add column if not exists currency text not null default 'MYR';
 alter table budget_plans add column if not exists invest_target numeric(14,2) default 0;
 alter table tasks add column if not exists steps jsonb default '[]';
+alter table payee_rules add column if not exists rename_to text;
+alter table payee_rules alter column category drop not null;
 alter table members add column if not exists sms_token text unique default encode(gen_random_bytes(18), 'hex');
 
 do $$
