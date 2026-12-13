@@ -183,6 +183,7 @@ alter table task_log add column if not exists amount numeric;          -- habit:
 alter table task_log add column if not exists day date;                -- habit: the day it counts for
 alter table investments add column if not exists sheet_key text;
 alter table investments add column if not exists invested numeric(16,2);
+alter table investments add column if not exists country text;
 alter table bills drop constraint if exists bills_frequency_check;
 alter table bills add constraint bills_frequency_check check (frequency in ('monthly','quarterly','half-yearly','yearly','once'));
 

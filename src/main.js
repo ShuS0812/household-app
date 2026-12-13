@@ -5,7 +5,7 @@ import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills } from './import/categorize.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
-import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner } from './sheet.js';
+import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
 const store = createStore();
 const app = document.getElementById('app');
@@ -674,16 +674,30 @@ function shortAmt(v, cur = disp()) {
   if (cur === 'INR') return a >= 1e7 ? `${sgn}₹${(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${sgn}₹${(a / 1e5).toFixed(1)} L` : `${sgn}₹${Math.round(a).toLocaleString('en-IN')}`;
   return a >= 1e6 ? `${sgn}RM ${(a / 1e6).toFixed(2)}M` : a >= 1e3 ? `${sgn}RM ${(a / 1e3).toFixed(1)}k` : `${sgn}RM ${Math.round(a)}`;
 }
+// India or Malaysia: saved from the sheet; for older rows and ones added by hand, worked out the same way.
+const invCountry = i => i.country || countryOf({ type: i.type || i.name, platform: i.notes || '', myr: i.currency === 'MYR' ? 1 : null });
+const COUNTRIES = [{ c: 'India', color: '#E08A2E' }, { c: 'Malaysia', color: '#2F6BD8' }];
 function investView() {
   const all = state.data.investments;
   const main = mainOwner(all.filter(i => i.sheet_key));
   const isMain = i => !i.sheet_key ? true : (i.owner ?? '') === main;
-  const mine = all.filter(isMain), family = all.filter(i => !isMain(i));
+  const mineAll = all.filter(isMain), family = all.filter(i => !isMain(i));
+  const cf = state.invCountry || '';
+  const mine = cf ? mineAll.filter(i => invCountry(i) === cf) : mineAll;
   const val = i => inDisp(i.value, i.currency);
-  const total = mine.reduce((s, i) => s + val(i), 0);
-  const totalInr = mine.reduce((s, i) => s + convert(i.value, i.currency, 'INR'), 0);
+  const total = mineAll.reduce((s, i) => s + val(i), 0);
+  const totalInr = mineAll.reduce((s, i) => s + convert(i.value, i.currency, 'INR'), 0);
   // Same as the sheet: money put in = the INR column (ESOPs count as 0), gain = total value minus that.
-  const cost = mine.reduce((s, i) => s + inDisp(i.invested || 0, i.currency), 0);
+  const cost = mineAll.reduce((s, i) => s + inDisp(i.invested || 0, i.currency), 0);
+  // India vs Malaysia: value, share, put in, gain.
+  const byC = COUNTRIES.map(({ c, color }) => {
+    const list = mineAll.filter(i => invCountry(i) === c);
+    const v = list.reduce((s, i) => s + val(i), 0);
+    const wc = list.filter(i => Number(i.invested) > 0);
+    const put = wc.reduce((s, i) => s + inDisp(i.invested, i.currency), 0), pv = wc.reduce((s, i) => s + val(i), 0);
+    return { c, color, n: list.length, v, put: list.reduce((s, i) => s + inDisp(i.invested || 0, i.currency), 0), g: put ? (pv - put) / put : null };
+  });
+  const shownTotal = mine.reduce((s, i) => s + val(i), 0);
   const gain = total - cost, gainPct = cost ? gain / cost : null;
   // Value over time (your total), from the values saved at each refresh.
   const hist = {};
@@ -714,12 +728,16 @@ function investView() {
       ${series.length > 1 ? spark(series) : ''}
       <div class="xs dim">${sheetLinked() ? (sheetConf().at ? `From your Google Sheet · read ${esc(new Date(sheetConf().at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}${series.length < 2 ? ' · the trend line starts after the next refresh' : ''}` : 'Tap ↻ to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
     </section>
-    ${rows.length ? `<section class="card"><h2>Where it is</h2><p class="xs muted">By type · bar = value · % = gain on money put in</p>
+    ${mineAll.length && byC.every(x => x.n) ? `<section class="card"><h2>India or Malaysia</h2><p class="xs muted">Where the money is from · anything ICICI or Indian counts as India · tap to filter</p>
+      <div class="cbar" role="img" aria-label="${esc(byC.map(x => `${x.c} ${Math.round((x.v / (total || 1)) * 100)}%`).join(', '))}">${byC.map(x => `<i style="flex:${Math.max(0.5, x.v)};background:${x.color}" title="${esc(x.c)}: ${esc(fmt(x.v, disp(), { decimals: 0 }))}"></i>`).join('')}</div>
+      ${byC.map(x => `<button class="line2 full crow ${cf === x.c ? 'on' : ''}" data-act="inv-country" data-c="${x.c}" aria-pressed="${cf === x.c}"><span class="dot" style="background:${x.color}"></span><span class="grow"><b>${x.c}</b> <small class="muted">${Math.round((x.v / (total || 1)) * 100)}%</small><br><small class="muted">${x.put ? `put in ${esc(shortAmt(x.put))}` : ''}${x.g !== null ? ` · <span class="${x.g >= 0 ? 'green' : 'red'}">${pctTxt(x.g)}</span>` : ''}</small></span><span class="right"><b>${esc(shortAmt(x.v))}</b></span></button>`).join('')}
+    </section>` : ''}
+    ${rows.length ? `<section class="card"><div class="row"><h2>Where it is${cf ? ` · ${esc(cf)}` : ''}</h2>${cf ? `<button class="link sm" data-act="inv-country" data-c="">Show all</button>` : ''}</div><p class="xs muted">By type · bar = value · % = gain on money put in</p>
       <div class="hbars" role="list">${rows.map(r => `<details class="hb" role="listitem"><summary>
         <span class="hbl">${esc(r.k)}</span>
         <span class="hbt"><i style="width:${Math.max(1.5, (r.v / max) * 100).toFixed(1)}%" title="${esc(r.k)}: ${esc(fmt(r.v, disp(), { decimals: 0 }))}"></i></span>
-        <span class="hbv"><b>${esc(shortAmt(r.v))}</b><small class="muted">${Math.round((r.v / (total || 1)) * 100)}%${r.g !== null ? ` · <span class="${r.g >= 0 ? 'green' : 'red'}">${pctTxt(r.g)}</span>` : ''}</small></span></summary>
-        <div class="hbd">${r.list.map(i => `<button class="line2 full" data-act="inv-edit" data-id="${i.id}"><span class="grow"><b>${esc(i.notes || i.name)}</b>${Number(i.invested) > 0 ? `<br><small class="muted">put in ${esc(shortAmt(inDisp(i.invested, i.currency)))} · <span class="${val(i) >= inDisp(i.invested, i.currency) ? 'green' : 'red'}">${pctTxt((i.value - i.invested) / i.invested)}</span></small>` : ''}</span><span class="right"><b>${money(i.value, i.currency)}</b></span></button>`).join('')}</div>
+        <span class="hbv"><b>${esc(shortAmt(r.v))}</b><small class="muted">${Math.round((r.v / (shownTotal || 1)) * 100)}%${r.g !== null ? ` · <span class="${r.g >= 0 ? 'green' : 'red'}">${pctTxt(r.g)}</span>` : ''}</small></span></summary>
+        <div class="hbd">${r.list.map(i => `<button class="line2 full" data-act="inv-edit" data-id="${i.id}"><span class="grow"><b>${esc(i.notes || i.name)}</b> <small class="ctag ${invCountry(i) === 'India' ? 'in' : 'my'}">${invCountry(i) === 'India' ? 'India' : 'Malaysia'}</small>${Number(i.invested) > 0 ? `<br><small class="muted">put in ${esc(shortAmt(inDisp(i.invested, i.currency)))} · <span class="${val(i) >= inDisp(i.invested, i.currency) ? 'green' : 'red'}">${pctTxt((i.value - i.invested) / i.invested)}</span></small>` : ''}</span><span class="right"><b>${money(i.value, i.currency)}</b></span></button>`).join('')}</div>
       </details>`).join('')}</div></section>` : `<p class="empty pad">Link your Google Sheet in Settings, or add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold by hand.</p>`}
     ${Object.keys(fam).length ? `<section class="card"><h2>Family</h2><p class="xs muted">Kept in your sheet, not in the total above</p>
       ${Object.entries(fam).map(([o, list]) => `<div class="row"><span><b>${esc(o)}</b><br><small class="muted">${esc(list.map(i => i.notes || i.name).join(', '))}</small></span><span class="right"><b>${esc(shortAmt(list.reduce((s, i) => s + val(i), 0)))}</b></span></div>`).join('')}</section>` : ''}
@@ -1157,15 +1175,17 @@ function invDialog(i = {}) {
     <label>Name<input name="name" value="${esc(i.name)}" required placeholder="e.g. EPF"></label>
     <div class="pair"><label>Type<select name="type">${[...new Set([...(i.type ? [i.type] : []), ...INV_TYPES])].map(t => `<option ${i.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label><label>Whose${ownerSel(i.owner)}</label></div>
     <div class="pair"><label>Value today<input name="value" type="number" step="0.01" value="${esc(i.value)}" required></label><label>Currency${curSel(i.currency || disp())}</label></div>
-    <label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label>
+    <div class="pair"><label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label><label>Money from<select name="country">${COUNTRIES.map(({ c }) => `<option ${invCountry(i.id ? i : { currency: i.currency || disp() }) === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
     ${i.sheet_key ? '<p class="xs muted">This comes from your Google Sheet. Change it there: Refresh replaces edits made here.</p>' : ''}${btns(!!i.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('investments', i.id);
     const value = Number(fd.value);
-    const row = { name: fd.name.trim(), type: fd.type, owner: fd.owner, currency: fd.currency, notes: fd.notes, value, value_date: today() };
+    const row = { name: fd.name.trim(), type: fd.type, owner: fd.owner, currency: fd.currency, notes: fd.notes, country: fd.country, value, value_date: today() };
+    // Before the country column exists, save without it.
+    const save = async fn => { try { return await fn(row); } catch (e) { if (!/country/i.test(e.message || '')) throw e; const { country, ...r } = row; return fn(r); } };
     let id = i.id;
-    if (i.id) await store.update('investments', i.id, { ...row, prev_value: Number(i.value) !== value ? i.value : i.prev_value ?? null });
-    else id = (await store.insert('investments', { ...row, prev_value: null })).id;
+    if (i.id) await save(r => store.update('investments', i.id, { ...r, prev_value: Number(i.value) !== value ? i.value : i.prev_value ?? null }));
+    else id = (await save(r => store.insert('investments', { ...r, prev_value: null }))).id;
     await store.insert('investment_values', { investment_id: id, date: today(), value });
   });
 }
@@ -1420,7 +1440,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'inv-edit': () => invDialog(find('investments', id)),
+    'inv-new': () => invDialog(), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
     export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),

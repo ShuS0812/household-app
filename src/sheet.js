@@ -22,6 +22,16 @@ const nOrNull = v => (v === null || v === undefined || v === '' || Number.isNaN(
  * Value: Current Value (rupees), else the INR amount put in, else the MYR amount. Invested: the INR column.
  * Reading stops at the sheet's "Total" row (or the first gap in rows); rows marked Withdrawn are left out.
  */
+// Indian platforms and products: always India, even when the sheet also shows an MYR amount.
+const INDIA_RX = /\b(icici|groww|nro|npnro|nre|ppf|provident|ankush|dhfl|fundsindia|smallcase|zerodha|hdfc|sbi|lic|india)\b/i;
+/** Where the money is from: India or Malaysia. Indian platforms -> India; else an MYR amount -> Malaysia; else India. */
+export function countryOf({ type = '', platform = '', myr = null } = {}) {
+  const t = `${type} ${platform}`;
+  if (INDIA_RX.test(t)) return 'India';
+  if (/\bmalaysia\b/i.test(t) || (myr !== null && myr !== undefined && Number(myr) > 0)) return 'Malaysia';
+  return 'India';
+}
+
 export function sheetToInvestments(rows = []) {
   const groups = new Map(), skipped = [];
   let lastRow = null;
@@ -41,15 +51,17 @@ export function sheetToInvestments(rows = []) {
     if (value === null) { skipped.push(`${name} (no amount)`); continue; }
     // Whose it is: the Mode column, or a name at the end of the platform ("SIP - Ankush - Tripti").
     const owner = String(r.mode || '').trim() || ((platform.match(/\s-\s.+\s-\s*([A-Z][a-z]+)\s*$/) || [])[1]) || null;
+    const country = countryOf({ type, platform, myr });
     const key = `${norm(type)}|${norm(platform)}|${currency}|${norm(owner)}`;
-    const g = groups.get(key) || { sheet_key: key, name, type: name, platform, currency, owner, value: 0, invested: 0, count: 0, investedKnown: true };
+    const g = groups.get(key) || { sheet_key: key, name, type: name, platform, currency, owner, country, value: 0, invested: 0, count: 0, investedKnown: true };
+    if (country === 'Malaysia') g.country = 'Malaysia'; // a group with any Malaysian-funded row counts as Malaysia
     g.value += value; g.count++;
     const put = currency === 'INR' ? inr : myr;
     if (put !== null) g.invested += put; // a row without an amount put in counts as 0
     groups.set(key, g);
   }
   const items = [...groups.values()].map(g => ({
-    sheet_key: g.sheet_key, name: g.name, type: g.type, currency: g.currency, owner: g.owner,
+    sheet_key: g.sheet_key, name: g.name, type: g.type, currency: g.currency, owner: g.owner, country: g.country,
     value: Math.round(g.value * 100) / 100, invested: Math.round(g.invested * 100) / 100,
     notes: [g.platform && norm(g.platform) !== norm(g.name) ? g.platform.trim() : '', g.count > 1 ? `${g.count} holdings` : ''].filter(Boolean).join(' · '),
   }));
@@ -58,10 +70,17 @@ export function sheetToInvestments(rows = []) {
 
 /** Sync sheet items into the store: update changed values (keeping history), add new ones, drop ones gone from the sheet. */
 export async function applySheet(store, data, items, today) {
-  // Before the investments.invested column exists, save without it.
-  let noInvested = false;
-  const strip = o => { if (!noInvested) return o; const { invested, ...rest } = o; return rest; };
-  const tryWrite = async fn => { try { return await fn(); } catch (e) { if (noInvested || !/invested/i.test(e.message || '')) throw e; noInvested = true; return fn(); } };
+  // Before the investments.invested / country columns exist, save without them.
+  const missing = new Set();
+  const strip = o => { const r = { ...o }; for (const c of missing) delete r[c]; return r; };
+  const tryWrite = async fn => {
+    for (;;) {
+      try { return await fn(); } catch (e) {
+        const c = ['invested', 'country'].find(c => !missing.has(c) && new RegExp(c, 'i').test(e.message || ''));
+        if (!c) throw e; missing.add(c);
+      }
+    }
+  };
   const existing = data.investments.filter(i => i.sheet_key);
   let added = 0, changed = 0, removed = 0;
   const logValue = async (id, value) => {
@@ -74,7 +93,7 @@ export async function applySheet(store, data, items, today) {
     if (!ex) {
       const r = await tryWrite(() => store.insert('investments', strip({ ...it, value_date: today, prev_value: null })));
       await logValue(r.id, it.value); added++;
-    } else if (Number(ex.value) !== it.value || ex.currency !== it.currency || ex.name !== it.name || ex.type !== it.type || (ex.owner ?? null) !== (it.owner ?? null) || (ex.notes || '') !== it.notes || (ex.invested ?? null) !== it.invested) {
+    } else if (Number(ex.value) !== it.value || ex.currency !== it.currency || ex.name !== it.name || ex.type !== it.type || (ex.owner ?? null) !== (it.owner ?? null) || (ex.notes || '') !== it.notes || (ex.invested ?? null) !== it.invested || (!missing.has('country') && 'country' in ex && (ex.country ?? null) !== it.country)) {
       const valueChanged = Number(ex.value) !== it.value;
       await tryWrite(() => store.update('investments', ex.id, strip({ ...it, ...(valueChanged ? { prev_value: ex.value, value_date: today } : {}) })));
       if (valueChanged) { await logValue(ex.id, it.value); changed++; }

@@ -60,3 +60,12 @@ test('sheet: rows with the same Type and Platform add up; reading stops at the T
   assert.equal(items[1].owner, 'Tripti');
   assert.equal(mainOwner(items), 'Shu');
 });
+
+test('India or Malaysia: Indian platforms are India, else an MYR amount means Malaysia', async () => {
+  const { countryOf } = await import('../src/sheet.js');
+  assert.equal(countryOf({ type: 'Gold', platform: 'ICICI', myr: null }), 'India');
+  assert.equal(countryOf({ type: 'India Shares', platform: 'GROWW', myr: 145 }), 'India');
+  assert.equal(countryOf({ type: 'Gold', platform: 'Physical', myr: 1196 }), 'Malaysia');
+  assert.equal(countryOf({ type: 'Malaysia MF', platform: 'Stashaway', myr: 5000 }), 'Malaysia');
+  assert.equal(countryOf({ type: 'Fixed Deposit', platform: 'Fixed', myr: null }), 'India');
+});
