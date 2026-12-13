@@ -24,8 +24,39 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const D = iso => parseISO(iso);
 const fmtDate = iso => iso ? D(iso).toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 const fmtShort = iso => iso ? D(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
-const settings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
-const saveSettings = s => { try { localStorage.setItem('hh:settings', JSON.stringify({ ...settings(), ...s })); } catch {} };
+// Preferences that change the numbers (month start, your names for own transfers, your exchange rate) are shared
+// between all devices through a 'setting' row in the suggestions table. The rest stays on this device.
+const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate'];
+const PREFS_KEY = 'setting|prefs';
+const localSettings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
+const prefsRow = () => (state.data.suggestions || []).find(r => r.key === PREFS_KEY);
+const sharedPrefs = () => { try { return JSON.parse(prefsRow()?.subject || '{}'); } catch { return {}; } };
+const settings = () => ({ ...localSettings(), ...sharedPrefs() });
+const saveSettings = s => {
+  try { localStorage.setItem('hh:settings', JSON.stringify({ ...localSettings(), ...s })); } catch {}
+  const shared = Object.fromEntries(Object.entries(s).filter(([k]) => SHARED_PREFS.includes(k)));
+  if (Object.keys(shared).length) saveSharedPrefs(shared).catch(() => {});
+};
+async function saveSharedPrefs(patch) {
+  if (store.kind !== 'supabase') return;
+  const subject = JSON.stringify({ ...sharedPrefs(), ...patch });
+  const r = prefsRow();
+  if (r) { r.subject = subject; await store.update('suggestions', r.id, { subject }); }
+  else await store.insertMany('suggestions', [{ key: PREFS_KEY, kind: 'setting', status: 'setting', name: 'Shared settings', subject }]);
+}
+// First device to load after this change shares what it has; afterwards every device follows the shared copy.
+async function syncPrefs() {
+  if (store.kind !== 'supabase' || !store.signedIn) return;
+  const sh = sharedPrefs();
+  if (!prefsRow()) {
+    const local = localSettings(), mine = {};
+    for (const k of SHARED_PREFS) if (local[k] !== undefined) mine[k] = local[k];
+    const m = rateInfo(); if (m.manual) mine.manualRate = m.rate;
+    if (Object.keys(mine).length) await saveSharedPrefs(mine).catch(() => {});
+    return;
+  }
+  if ('manualRate' in sh && (rateInfo().manual ? rate() : null) !== (sh.manualRate || null)) setManualRate(sh.manualRate || null);
+}
 const disp = () => settings().display || 'MYR';
 const money = (amount, cur, opts) => { const s = show(amount, cur || 'MYR', disp(), opts); return `${esc(s.main)}${s.orig ? `<small class="orig">${esc(s.orig)}</small>` : ''}`; };
 const inDisp = (amount, cur) => convert(amount, cur || 'MYR', disp()) || 0;
@@ -50,6 +81,7 @@ async function refresh() {
     TABLE_NAMES.forEach((t, i) => (state.data[t] = res[i]));
     state.me = await store.whoami();
     await processInbox();
+    await syncPrefs();
   } catch (e) { state.error = e.message || String(e); }
   render();
   notifyDueBills();
@@ -550,13 +582,30 @@ function investTotals() {
   return { total, change: total - prev };
 }
 // ---------- Google Sheet + Gmail reminders ----------
-const sheetLinked = () => !!(settings().sheetUrl && settings().sheetToken);
+// The sheet link is kept in the shared data (a 'setting' row in suggestions) so every phone and browser has it.
+const SHEET_KEY = 'setting|sheet';
+const sheetRow = () => (state.data.suggestions || []).find(r => r.key === SHEET_KEY);
+function sheetConf() {
+  const r = sheetRow(), s = settings();
+  return r ? { url: r.link || '', token: r.subject || '', at: r.source || s.sheetAt || null } : { url: s.sheetUrl || '', token: s.sheetToken || '', at: s.sheetAt || null };
+}
+async function saveSheetConf(patch) {
+  const c = { ...sheetConf(), ...patch };
+  saveSettings({ sheetUrl: c.url, sheetToken: c.token, sheetAt: c.at });
+  const row = { link: c.url, subject: c.token, source: c.at };
+  const r = sheetRow();
+  try {
+    if (r) await store.update('suggestions', r.id, row);
+    else await store.insertMany('suggestions', [{ key: SHEET_KEY, kind: 'setting', status: 'setting', name: 'Google Sheet link', ...row }]);
+  } catch {} // before the suggestions table exists it stays on this device only
+}
+const sheetLinked = () => !!(sheetConf().url && sheetConf().token);
 async function syncSheet({ quiet = false } = {}) {
   if (state.sheetBusy) return;
   if (!sheetLinked()) { if (!quiet) { location.hash = '#prefs'; toast('Add your sheet link first'); } return; }
   state.sheetBusy = true; render();
   try {
-    const data = await fetchSheet(settings().sheetUrl, settings().sheetToken);
+    const data = await fetchSheet(sheetConf().url, sheetConf().token);
     const msgs = [];
     if (data.investments) {
       const { items, skipped } = sheetToInvestments(data.investments);
@@ -571,7 +620,7 @@ async function syncSheet({ quiet = false } = {}) {
       for (const r of rows) if (known.has(r.name.toLowerCase())) r.status = 'known';
       if (rows.length) await store.insertMany('suggestions', rows);
     } else if (data.mailError) msgs.push(`Gmail: ${data.mailError}`);
-    saveSettings({ sheetAt: new Date().toISOString() });
+    await saveSheetConf({ at: new Date().toISOString() });
     state.sheetBusy = false;
     state.sugShown = false;
     await refresh();
@@ -586,7 +635,7 @@ async function syncSheet({ quiet = false } = {}) {
 function autoSheet() {
   if (!sheetLinked() || state.autoSheetDone) return;
   state.autoSheetDone = true;
-  const at = settings().sheetAt;
+  const at = sheetConf().at;
   if (!at || Date.now() - new Date(at).getTime() > 12 * 3600e3) syncSheet({ quiet: true });
 }
 const pendingSuggestions = () => (state.data.suggestions || []).filter(s => s.status === 'new').sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
@@ -635,7 +684,7 @@ function investView() {
       <div class="huge">${F(inv.total, { decimals: 0 })}</div>
       <div class="sm"><span class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</span> <span class="dim">since last values</span></div>
       ${series.length > 1 ? spark(series) : '<p class="sm dim">Update values each month and the trend line appears here.</p>'}
-      <div class="xs dim">${sheetLinked() ? (settings().sheetAt ? `From your Google Sheet · read ${esc(new Date(settings().sheetAt).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'Tap Refresh to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
+      <div class="xs dim">${sheetLinked() ? (sheetConf().at ? `From your Google Sheet · read ${esc(new Date(sheetConf().at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'Tap Refresh to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
     </section>
     ${Object.keys(byType).length ? `<section><h2 class="sm muted">Mix</h2>
       <div class="stack tall">${Object.entries(byType).map(([k, v]) => `<i style="width:${pct(v, inv.total)}%;background:${invColor(k)}"></i>`).join('')}</div>
@@ -839,10 +888,10 @@ function prefsView() {
       <div class="row"><span>1 MYR = ₹${rate().toFixed(2)} ${ri.manual ? '(your rate)' : '(daily)'}</span><button class="link" data-act="rate">Change</button></div>
       <div class="row"><span>Month starts on the ${startDay()}${ord(startDay())}</span><button class="link" data-act="start-day">Change</button></div></div>
     <form class="card" data-form="sheet"><h2>Google Sheet</h2>
-      <p class="sm muted">Reads the Investment tab of your sheet, and bill and insurance reminders from your Gmail. Set up once per device: paste the Web app link and token from the script.</p>
-      <label>Web app link<input name="url" value="${esc(s.sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off"></label>
-      <label>Token<input name="token" value="${esc(s.sheetToken)}" autocomplete="off"></label>
-      <div class="actions"><button class="primary">Save and read now</button>${s.sheetUrl ? '<button type="button" data-act="sheet-unlink">Unlink</button>' : ''}</div></form>
+      <p class="sm muted">Reads the Investment tab of your sheet, and bill and insurance reminders from your Gmail. Paste the Web app link and token from the script once; it's shared with every phone and browser you sign in on.</p>
+      <label>Web app link<input name="url" value="${esc(sheetConf().url)}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off"></label>
+      <label>Token<input name="token" value="${esc(sheetConf().token)}" autocomplete="off"></label>
+      <div class="actions"><button class="primary">Save and read now</button>${sheetConf().url ? '<button type="button" data-act="sheet-unlink">Unlink</button>' : ''}</div></form>
     <div class="card"><h2>Reminders</h2><p class="sm muted">Bills show as Needs funding ${REMIND_DAYS} days before they're due and stay until someone taps Account funded.</p>
       <div class="actions wrap">${'Notification' in window ? `<button data-act="notify">${Notification.permission === 'granted' ? 'Alerts on ✓' : 'Turn on alerts'}</button>` : ''}<button data-act="ics">Add bills to calendar</button></div></div>
     ${store.kind === 'local' ? `<div class="card"><h2>Data on this device</h2><p class="sm muted">Saved in this browser only until the shared version is set up.</p>
@@ -1182,12 +1231,12 @@ app.addEventListener('click', e => {
       async (_b, fd) => { saveSettings({ startDay: Math.min(31, Math.max(1, Number(fd.d))) }); state.cycleOffset = 0; render(); }),
     rate: () => openDialog(`<h2>MYR to INR rate</h2><p class="sm muted">Leave empty to use the daily rate.</p>
       <label>1 MYR = ₹<input name="r" type="number" step="0.01" value="${rateInfo().manual ? rate() : ''}" placeholder="${rate().toFixed(2)}"></label>${btns(false)}`,
-      async (_b, fd) => { setManualRate(fd.r || null); render(); }),
+      async (_b, fd) => { setManualRate(fd.r || null); saveSettings({ manualRate: fd.r ? Number(fd.r) : null }); render(); }),
     plan: () => planDialog(),
     'tx-new': () => txDialog(), 'tx-edit': () => txDialog(find('transactions', id)),
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
-    'sheet-unlink': () => { saveSettings({ sheetUrl: '', sheetToken: '', sheetAt: null }); render(); },
+    'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
     'inv-new': () => invDialog(), 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
@@ -1221,7 +1270,7 @@ app.addEventListener('submit', e => {
   const me = state.me.name;
   if (kind === 'login') store.signIn(fd.email, fd.password).then(refresh).catch(err => { state.error = err.message; render(); });
   else if (kind === 'task-quick') act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null }));
-  else if (kind === 'sheet') { saveSettings({ sheetUrl: fd.url.trim(), sheetToken: fd.token.trim() }); syncSheet(); }
+  else if (kind === 'sheet') act(async () => { await saveSheetConf({ url: fd.url.trim(), token: fd.token.trim() }); await refresh(); await syncSheet(); });
   else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
   else if (kind === 'own') {
     const ownNames = fd.own.split('\n').map(s => s.trim()).filter(Boolean);
