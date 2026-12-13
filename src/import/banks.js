@@ -41,6 +41,28 @@ export function parseMaybankPdf(lines) {
   return { bank: 'Maybank', currency: 'MYR', transactions: tx };
 }
 
+/** CIMB credit card: "29 SEP  27 SEP  DESCRIPTION  52.02 [CR]". Uses the transaction date. Card payments are left out
+ * (they already show as the payment from your savings account). */
+export function parseCimbCardPdf(lines) {
+  const text = lines.join('\n');
+  const sd = text.match(/(\d{2}) (JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC) (\d{4})/);
+  const stYear = sd ? +sd[3] : new Date().getFullYear(), stMonth = sd ? MON[sd[2].toLowerCase()] : 12;
+  const tx = [], seen = {};
+  for (const l of lines) {
+    const m = l.match(/^\s{2,20}(\d{2}) ([A-Z]{3})\s+(\d{2}) ([A-Z]{3})\s+(.+?)\s{2,}([\d,]+\.\d{2})(\s*CR)?\s*$/);
+    if (!m || !MON[m[4].toLowerCase()]) continue;
+    const desc = m[5].replace(/\s+/g, ' ').trim();
+    if (m[7] && /AUTOPAYMENT|PAYMENT|BAYARAN/i.test(desc)) continue;
+    const mon = MON[m[4].toLowerCase()];
+    const date = `${mon > stMonth ? stYear - 1 : stYear}-${pad(mon)}-${m[3]}`;
+    const amount = num(m[6]) * (m[7] ? 1 : -1);
+    const k = `${date}|${desc}|${amount}`;
+    seen[k] = (seen[k] || 0) + 1;
+    tx.push({ date, description: desc, amount, uid: `${k}|${seen[k]}` });
+  }
+  return { bank: 'CIMB Card', currency: 'MYR', transactions: tx };
+}
+
 export function parseCimbPdf(lines) {
   let prev = null;
   for (const l of lines) { const m = l.match(/OPENING BALANCE\s+([\d,]+\.\d{2})/); if (m) { prev = num(m[1]); break; } }
@@ -100,6 +122,7 @@ export function parseIciciRows(rows) {
 /** Pick the right parser from the file's text. */
 export function parseStatementLines(lines) {
   const text = lines.slice(0, 80).join('\n');
+  if (/CREDIT CARD STATEMENT/i.test(text) && /CIMB/i.test(lines.join('\n'))) return parseCimbCardPdf(lines);
   if (/Maybank/i.test(text)) return parseMaybankPdf(lines);
   if (/CIMB/i.test(text)) return parseCimbPdf(lines);
   if (/ICICI|in INR for the period/i.test(lines.join('\n').slice(0, 5000))) return parseIciciPdf(lines);

@@ -3,6 +3,7 @@
 
 const RULES = [
   // [category, kind, regex, nice payee name]
+  ['Refunds', 'income', /FEE WAIVER|REVERSAL|REFUND|CASHBACK/i, null],
   ['Transfers', 'transfer', /INSTAREM|WISE PAYMENTS|REMITTANCE CR|TRF TO FD|ACCT CLOS TRAN/i, null],
   ['Credit card', 'transfer', /PYMT TO CCARD|CARD PAYMENT|CCARD/i, 'Credit card payment'],
   ['Investments', 'invest', /MOOMOO|PUBLIC GOLD|RAKUTEN TRADE|STASHAWAY|VERSA|ASNB|\bASB\b|EBA\/MFP|MUTUAL ?FUND|SBIMF|CAMS|\bPPF\b|INDIANESIGN|ZERODHA|GROWW|TICKERTAPE|PACIFIC TRUSTEES|\bBSE\b|ICCL|INDIAN CLEARING/i, null],
@@ -16,6 +17,8 @@ const RULES = [
   ['Health & baby', 'spend', /CRYOCORD|KIZTOPIA|PANTAI|HOSPITAL|CLINIC|KLINIK|PHARMACY|FARMASI|HEALTH LANE|WATSON|GUARDIAN|CARING|FETAL|GYNAE|CONFINEMENT|MEDNEFITS/i, null],
   ['Shopping', 'spend', /SHOPEE|LAZADA|AMAZON|UNIQLO|IKEA|MR ?DIY|ZALORA|BOOKXCESS|ELEBE|FNP/i, null],
   ['Subscriptions & phone', 'spend', /NETFLIX|SPOTIFY|APPLE\.COM|ICLOUD|YOUTUBE|DISNEY|VODAFONE|\bVI\b|VILPOS|AIRTEL|JIO|MAXIS|CELCOM|DIGI|UNIFI|\bTM\b|ASTRO|TIMES INTE|ECONOMICTIMES/i, null],
+  ['Subscriptions & phone', 'spend', /TIMEDOTCOM|OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, null],
+  ['Tax', 'spend', /LHDN/i, null],
   ['Transfers', 'transfer', /MMT\/IMPS/i, null],
   ['Cash', 'spend', /ATM WITHDRAWAL|FASTCASH|CASH WITHDRAWAL|WITHDRAWAL AT MEPS/i, 'Cash withdrawal'],
 ];
@@ -25,6 +28,8 @@ const NICE = [
   [/EBA\/MFP/i, 'Mutual fund SIPs (iDirect)'], [/SBI ?MUTUAL|SBIMF/i, 'SBI Mutual Fund'], [/INDIANESIGN/i, 'NACH auto-debit (eSign)'],
   [/NETFLIX/i, 'Netflix'], [/VILPOS|VODAFONE|\bUPI\/VI\//i, 'Vi mobile'], [/AIRTEL/i, 'Airtel'], [/POLICYBAZA/i, 'Policybazaar'],
   [/HIRE PURCHASE/i, 'Car hire purchase'], [/COWAY/i, 'Coway'], [/AIA VITALITY/i, 'AIA Vitality'], [/CMD\d/i, 'CIMB card auto-debit'],
+  [/GRAB\*|GRAB-EC|GRAB RIDES/i, 'Grab'], [/APPLE\.COM/i, 'Apple'], [/OPENAI|CHATGPT/i, 'ChatGPT'], [/TIMEDOTCOM/i, 'Time internet'],
+  [/LHDN/i, 'Income tax (LHDN)'], [/FETAL MEDICINE/i, 'Fetal medicine'], [/FEE WAIVER/i, 'Card fee waiver'],
   [/MALAKOFF/i, 'Malakoff Utilities'], [/ALLIANZ/i, 'Allianz Life'], [/MOOMOO/i, 'Moomoo'], [/INSTAREM/i, 'Instarem'],
 ];
 
@@ -70,6 +75,7 @@ export function classify(t, { ownNames = [], familyNames = [] } = {}) {
 
 /** Stable id for de-duplicating the same transaction imported twice (CSV + PDF overlap). */
 export function txKey(account, t) {
+  if (t.uid) return `${account}|${t.uid}`; // card statements have no running balance
   return `${account}|${t.date}|${t.amount.toFixed(2)}|${(t.balance ?? '').toString()}`;
 }
 

@@ -71,3 +71,19 @@ test('MYR and INR conversion and formatting', () => {
   assert.equal(fmt(150000, 'INR'), '₹1,50,000');
   assert.equal(fmt(12.5, 'MYR'), 'RM 12.50');
 });
+
+test('CIMB credit card statement: transaction dates, CR refunds, payments left out, duplicates kept', () => {
+  const lines = [
+    '      CREDIT CARD STATEMENT', '      CIMB', '         27 OCT 2026          16 NOV 2026',
+    '            29 SEP            27 SEP             Grab* A-1 PetalingJ MY                                        52.02',
+    '            29 SEP            27 SEP             Grab* A-1 PetalingJ MY                                        11.66 CR',
+    '            24 OCT            22 OCT             GRAB RIDES-EC PETALING JAYAMY                                  4.60',
+    '            24 OCT            22 OCT             GRAB RIDES-EC PETALING JAYAMY                                  4.60',
+    '            19 OCT            19 OCT             AUTOPAYMENT                                                3,873.61 CR',
+  ];
+  const r = parseStatementLines(lines);
+  assert.equal(r.bank, 'CIMB Card');
+  assert.deepEqual(r.transactions.map(t => [t.date, t.amount]), [['2026-09-27', -52.02], ['2026-09-27', 11.66], ['2026-10-22', -4.6], ['2026-10-22', -4.6]]);
+  assert.notEqual(r.transactions[2].uid, r.transactions[3].uid);
+  assert.equal(classify(r.transactions[0], {}).payee, 'Grab');
+});

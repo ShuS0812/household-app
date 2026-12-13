@@ -321,11 +321,14 @@ function insightsView() {
 function totals(from, to) {
   const r = { income: 0, spent: 0, bills: 0, invested: 0, byCat: {} };
   const billNames = new Set(state.data.bills.map(b => b.name.toLowerCase()));
+  const hasCard = state.data.accounts.some(a => /card/i.test(a.bank || ''));
   for (const t of state.data.transactions) {
     if (t.date < from || t.date > to) continue;
     const v = inDisp(t.amount, t.currency);
-    const namedBill = v < 0 && t.kind !== 'invest' && billNames.has((t.payee || '').toLowerCase());
+    // A card payment counts as a bill only while card statements aren't imported; otherwise the card's own spending is counted.
+    const namedBill = v < 0 && t.kind !== 'invest' && !(t.kind === 'transfer' && hasCard) && billNames.has((t.payee || '').toLowerCase());
     if (namedBill) { r.bills -= v; continue; }
+    if (t.category === 'Refunds' && v > 0) { r.spent -= v; continue; } // refunds reduce spending, not income
     if (t.kind === 'income' && v > 0) r.income += v;
     else if (t.kind === 'invest' && v < 0) r.invested -= v;
     else if (t.kind === 'spend' && v < 0) {
