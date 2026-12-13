@@ -1,0 +1,213 @@
+-- Household app: database for two people.
+-- Run once in Supabase: Dashboard > SQL Editor > New query > paste > Run.
+-- Then edit the two emails and names at the bottom and run that part again.
+-- Safe to re-run.
+
+create extension if not exists pgcrypto;
+
+create table if not exists members (
+  id uuid primary key default gen_random_uuid(),
+  email text unique not null,
+  display_name text not null,
+  -- Secret used by the iPhone Shortcut that forwards bank SMS. Shown in the app's Add screen.
+  sms_token text unique not null default encode(gen_random_bytes(18), 'hex'),
+  created_at timestamptz default now()
+);
+
+-- Only people listed in members can read or change anything.
+create or replace function is_member() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members where lower(email) = lower(auth.jwt() ->> 'email'));
+$$;
+
+create table if not exists accounts (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  bank text,
+  currency text not null default 'MYR' check (currency in ('MYR','INR')),
+  owner text,
+  balance numeric(14,2),
+  balance_date date,
+  created_at timestamptz default now()
+);
+
+create table if not exists bills (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  amount numeric(14,2),
+  currency text not null default 'MYR',
+  variable boolean default false,
+  frequency text not null default 'monthly' check (frequency in ('monthly','yearly','once')),
+  start_date date not null,
+  account_id uuid references accounts(id) on delete set null,
+  notes text,
+  active boolean default true,
+  created_at timestamptz default now()
+);
+
+create table if not exists bill_events (
+  id uuid primary key default gen_random_uuid(),
+  bill_id uuid not null references bills(id) on delete cascade,
+  due_date date not null,
+  status text not null check (status in ('funded','paid','skipped')),
+  by_name text,
+  at timestamptz default now(),
+  created_at timestamptz default now(),
+  unique (bill_id, due_date)
+);
+
+create table if not exists tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  notes text,
+  steps jsonb default '[]',               -- [{t: 'step', done: true}]
+  assignee text default 'Anyone',
+  due_date date,
+  repeat text default 'none' check (repeat in ('none','daily','weekly','monthly')),
+  done boolean default false,
+  done_by text,
+  done_at timestamptz,
+  last_done_by text,
+  last_done_at timestamptz,
+  created_by_name text,
+  created_at timestamptz default now()
+);
+
+create table if not exists transactions (
+  id uuid primary key default gen_random_uuid(),
+  key text unique,                          -- account|date|amount|balance, stops duplicate imports
+  account_id uuid references accounts(id) on delete set null,
+  date date not null,
+  amount numeric(14,2) not null,            -- negative = money out
+  currency text not null default 'MYR',
+  balance numeric(14,2),
+  payee text,
+  description text,
+  category text,
+  kind text default 'spend' check (kind in ('spend','income','transfer','invest')),
+  source text default 'manual',             -- manual | sms | statement | screenshot
+  by_name text,
+  created_at timestamptz default now()
+);
+create index if not exists transactions_date on transactions(date);
+
+create table if not exists budget_plans (
+  id uuid primary key default gen_random_uuid(),
+  cycle_start date unique not null,
+  income numeric(14,2),
+  currency text not null default 'MYR',
+  invest_target numeric(14,2) default 0,
+  categories jsonb not null default '[]',
+  created_at timestamptz default now()
+);
+
+create table if not exists investments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  type text,
+  owner text,
+  currency text not null default 'MYR',
+  value numeric(14,2),
+  value_date date,
+  prev_value numeric(14,2),
+  notes text,
+  created_at timestamptz default now()
+);
+
+create table if not exists investment_values (
+  id uuid primary key default gen_random_uuid(),
+  investment_id uuid not null references investments(id) on delete cascade,
+  date date not null default current_date,
+  value numeric(14,2) not null,
+  created_at timestamptz default now()
+);
+
+-- Bank SMS forwarded by the iPhone Shortcut. The app turns them into transactions.
+create table if not exists inbox (
+  id uuid primary key default gen_random_uuid(),
+  text text not null,
+  by_name text,
+  processed boolean default false,
+  created_at timestamptz default now()
+);
+
+-- Category you picked for a payee, applied to future imports.
+create table if not exists payee_rules (
+  id uuid primary key default gen_random_uuid(),
+  payee text not null,
+  category text not null,
+  kind text,
+  created_at timestamptz default now()
+);
+
+-- Every time a to-do is ticked Yes, for the progress tracker.
+create table if not exists task_log (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid references tasks(id) on delete set null,
+  title text,
+  by_name text,
+  at timestamptz default now(),
+  created_at timestamptz default now()
+);
+
+-- Phones that asked for bill reminders.
+create table if not exists push_subscriptions (
+  endpoint text primary key,
+  subscription jsonb not null,
+  user_id uuid,
+  created_at timestamptz default now()
+);
+
+-- Older versions of this file: add the newer columns.
+alter table bills add column if not exists currency text not null default 'MYR';
+alter table bills add column if not exists account_id uuid references accounts(id) on delete set null;
+alter table transactions add column if not exists key text unique;
+alter table transactions add column if not exists account_id uuid references accounts(id) on delete set null;
+alter table transactions add column if not exists currency text not null default 'MYR';
+alter table transactions add column if not exists balance numeric(14,2);
+alter table transactions add column if not exists payee text;
+alter table transactions add column if not exists description text;
+alter table transactions add column if not exists kind text default 'spend';
+alter table budget_plans add column if not exists currency text not null default 'MYR';
+alter table budget_plans add column if not exists invest_target numeric(14,2) default 0;
+alter table tasks add column if not exists steps jsonb default '[]';
+alter table members add column if not exists sms_token text unique default encode(gen_random_bytes(18), 'hex');
+
+do $$
+declare t text;
+begin
+  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log','push_subscriptions'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('drop policy if exists household_all on %I', t);
+    execute format('create policy household_all on %I for all to authenticated using (is_member()) with check (is_member())', t);
+  end loop;
+end $$;
+
+alter table members enable row level security;
+drop policy if exists members_read on members;
+create policy members_read on members for select to authenticated using (is_member());
+
+-- Live sync between both phones.
+do $$
+declare t text;
+begin
+  foreach t in array array['accounts','bills','bill_events','tasks','transactions','budget_plans','investments','investment_values','inbox','payee_rules','task_log'] loop
+    begin
+      execute format('alter publication supabase_realtime add table %I', t);
+    exception when duplicate_object then null;
+    end;
+  end loop;
+end $$;
+
+-- >>> EDIT THESE: the only two people allowed in. <<<
+insert into members (email, display_name) values
+  ('you@example.com', 'Shu'),
+  ('partner@example.com', 'Partner')
+on conflict (email) do update set display_name = excluded.display_name;
+
+-- Daily bill reminders (optional, see README "Reminders on the lock screen").
+-- create extension if not exists pg_cron;
+-- create extension if not exists pg_net;
+-- select cron.schedule('bill-reminders', '0 1 * * *',  -- 09:00 Malaysia time
+--   $$ select net.http_post(url := 'https://YOUR-PROJECT.supabase.co/functions/v1/remind',
+--        headers := jsonb_build_object('Authorization', 'Bearer YOUR-SERVICE-ROLE-KEY')) $$);

@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseStatementLines, parseStatementRows } from '../src/import/banks.js';
+import { classify, detectBills, payeeName } from '../src/import/categorize.js';
+import { itemsFromText, dateIn } from '../src/ocr.js';
+import { convert, fmt } from '../src/money.js';
+
+// Made-up statement lines in the shape the PDF reader produces.
+test('Maybank PDF rows: trailing sign, balance, continuation lines', () => {
+  const lines = [
+    'Maybank Islamic Berhad', '                                   STATEMENT DATE :     31/10/26',
+    '      01/10      TRANSFER FROM A/C             5,000.00+      7,000.00', '                 SALARY OCT',
+    '      03/10      SALE DEBIT                       .65-        6,999.35', '                 GRAB*FOOD 1234',
+  ];
+  const r = parseStatementLines(lines);
+  assert.equal(r.bank, 'Maybank');
+  assert.equal(r.transactions.length, 2);
+  assert.deepEqual([r.transactions[0].date, r.transactions[0].amount], ['2026-10-01', 5000]);
+  assert.equal(r.transactions[1].amount, -0.65);
+});
+
+test('CIMB CSV is read oldest first', () => {
+  const rows = [
+    ['Date', 'Transaction Details', 'Money In', 'Money Out', 'Balance'],
+    ['05-Sep-2026', 'DUITNOW | RENT SEPT', '', 'MYR 5,000.00', 'MYR 10,000.00'],
+    ['01-Sep-2026', 'SALARY', 'MYR 15,000.00', '', 'MYR 15,000.00'],
+  ];
+  const r = parseStatementRows(rows);
+  assert.equal(r.bank, 'CIMB');
+  assert.equal(r.transactions[0].date, '2026-09-01');
+  assert.equal(r.transactions[1].amount, -5000);
+});
+
+test('own-name transfers are not spending', () => {
+  const c = classify({ date: '2026-09-02', description: 'DUITNOW TRANSFER | JANE DOE | savings', amount: -800 }, { ownNames: ['JANE DOE'] });
+  assert.equal(c.kind, 'transfer');
+});
+
+test('monthly bills need two months and a steady day', () => {
+  const txs = ['2026-07-11', '2026-08-11', '2026-09-11', '2026-10-12'].map(date => ({ account_id: 'a', currency: 'MYR', date, amount: -1200, payee: 'Landlord', category: 'Rent & home', kind: 'spend' }));
+  txs.push({ account_id: 'a', currency: 'MYR', date: '2026-09-20', amount: -40, payee: 'Cafe', category: 'Eating out', kind: 'spend' });
+  const bills = detectBills(txs, '2026-11-01');
+  assert.equal(bills.length, 1);
+  assert.equal(bills[0].name, 'Landlord');
+  assert.equal(bills[0].amount, 1200);
+  assert.equal(bills[0].nextDue, '2026-11-11');
+});
+
+test('payee names lose reference numbers and trailing dashes', () => {
+  assert.equal(payeeName('TNG-EWALLET ECOM 3-'), 'Tng-Ewallet Ecom');
+});
+
+test('screenshot text: transaction list with dates, signs and balance skipped', () => {
+  const text = 'Transaction history\nToday\nGRABFOOD -RM 32.50\n10 Dec 2026\nReceived from AMIRA +RM 50.00\nTNB ELECTRICITY RM 212.35\nAvailable balance RM 1,204.11';
+  const items = itemsFromText(text, '2026-12-12');
+  assert.deepEqual(items.map(i => [i.merchant, i.amount, i.date]), [
+    ['GRABFOOD', -32.5, '2026-12-12'], ['Received from AMIRA', 50, '2026-12-10'], ['TNB ELECTRICITY', -212.35, '2026-12-10'],
+  ]);
+});
+
+test('screenshot text: receipt gives one item at the total, INR detected', () => {
+  const items = itemsFromText('Big Bazaar\nRice 2kg ₹ 180.00\nSubtotal ₹ 420.00\nTOTAL ₹ 441.00\n04/12/2026', '2026-12-12');
+  assert.equal(items.length, 1);
+  assert.deepEqual([items[0].merchant, items[0].amount, items[0].currency, items[0].date], ['Big Bazaar', -441, 'INR', '2026-12-04']);
+  assert.equal(dateIn('5 Jan', '2026-12-12'), '2026-01-05');
+});
+
+test('MYR and INR conversion and formatting', () => {
+  assert.equal(convert(100, 'MYR', 'MYR'), 100);
+  assert.ok(convert(100, 'MYR', 'INR') > 1000);
+  assert.equal(fmt(150000, 'INR'), '₹1,50,000');
+  assert.equal(fmt(12.5, 'MYR'), 'RM 12.50');
+});

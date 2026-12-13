@@ -1,0 +1,84 @@
+# Household app
+
+A private web app for two people, installed on each iPhone with **Add to Home Screen**. No App Store.
+
+## What it does
+
+- **Home**: bills that need funding now, what's left of this month's budget, investments, today's to-dos.
+- **Bills**: found automatically from your statements. 3 days before a due date a bill turns red and
+  stays red (even when overdue) until one of you taps **Account funded**, then **Paid**. Everything can be undone.
+  Optional lock-screen reminders (see below) and an "Add to calendar" file with a 3-day alert.
+- **Budget**: the month starts on your payday (default the 25th). Income, a limit per category,
+  an investing goal, bills counted separately, "about RM x a day" left.
+- **Insights**: six months of spending, this month against the same point last month, top places, who paid.
+- **Invest**: EPF, ASB, stocks, mutual funds, PPF, gold and more, by owner, with a trend line.
+  Money sent to Moomoo, Public Gold, PPF and SIPs is counted automatically.
+- **To-dos**: Yes / No toggle, who, due date, repeating chores, optional steps with a progress bar. Progress card: % done today and this week, streak, last 8 weeks by person.
+- **Compare** (from Budget): this month to date vs the same day last month with budget vs actual; year to date in budget months; a month-by-month table of income, spending vs budget, bills, investing, left over, portfolio and categories.
+- **Accounts**: Maybank, CIMB and ICICI balances. Every screen switches between **MYR and INR**
+  (daily rate from the European Central Bank via frankfurter.dev, or your own rate). Amounts in the
+  other currency show their original underneath.
+- **Add**:
+  - **Bank statement**: Maybank PDF, CIMB PDF or CSV, ICICI PDF or XLS. Read on the phone, never uploaded.
+    Duplicates are skipped. Transfers between your own accounts are not counted as spending
+    (put your names in Settings).
+  - **Screenshot**: a receipt or a banking or e-wallet app screen. Read on the phone (tesseract), never uploaded.
+    You review the items, change categories, or send one to Bills.
+  - **Bank SMS**: paste messages, or forward them automatically with an iPhone Shortcut (shared version only).
+
+## Try it on this computer
+
+```
+npm install
+npm run dev          # open the printed URL; data stays in this browser
+npm test             # 17 tests: bills, budget, SMS, statement parsers, screenshot reading, currency
+VITE_DEMO=1 npm run build   # build with made-up sample data
+```
+
+## Shared version for both phones (free)
+
+Supabase (database and sign-in) plus Cloudflare Pages (hosting). Both have free tiers that cover two people.
+
+1. **Supabase**: create a project in region *Southeast Asia (Singapore)*.
+   SQL Editor > paste `supabase/schema.sql` > change the two emails and names at the bottom > Run.
+2. Authentication > Users > *Add user* for each of you, with a password.
+   Authentication > Sign In / Providers: turn **off** "Allow new users to sign up".
+3. Project Settings > API: copy the URL and the *anon* key.
+4. **Cloudflare Pages**: connect the GitHub repo. Build command `npm run build`, output `dist`.
+   Environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
+   (and `VITE_VAPID_PUBLIC_KEY` for reminders, below).
+5. On each iPhone open the site in **Safari** > Share > **Add to Home Screen**. Open it from the
+   home screen icon and sign in.
+
+Only the two emails in `members` can read or write anything (row-level security). The anon key is
+safe to ship in the app; the service-role key must never go in the app.
+
+### Bank SMS from iPhone automatically
+
+1. Deploy the function: `supabase functions deploy sms --no-verify-jwt`.
+2. In the app, Add > *Set up automatic capture* shows your endpoint and your personal token.
+3. iPhone: Shortcuts > Automation > New > **Message**. *Message contains* `RM` (make another for `INR`),
+   pick your banks as senders, **Run Immediately**. Action: *Get Contents of URL*, method POST,
+   JSON body `token` = your token, `text` = Shortcut Input.
+
+The function keeps only messages with an amount and drops anything that looks like an OTP.
+The app files each message as a transaction when it opens.
+
+### Lock-screen bill reminders
+
+Needs iOS 16.4+ and the app added to the Home Screen.
+
+1. `npx web-push generate-vapid-keys`.
+2. Supabase > Edge Functions > Secrets: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:` your email).
+3. `supabase functions deploy remind`, and set `VITE_VAPID_PUBLIC_KEY` on Cloudflare Pages.
+4. Run the commented `cron.schedule` block at the end of `schema.sql` (09:00 Malaysia time daily).
+5. In the app tap **Turn on** for alerts on each phone.
+
+## Files
+
+- `src/main.js` screens and actions · `src/styles.css` look
+- `src/logic.js` due dates and the 3-day rule · `src/budget.js` pay cycles and SMS parsing
+- `src/import/` statement readers (`banks.js`), categories, transfers and bill detection (`categorize.js`)
+- `src/ocr.js` screenshot reading · `src/money.js` MYR / INR
+- `src/store.js` on-device storage or Supabase · `src/demo.js` sample data for the preview
+- `supabase/schema.sql` database · `supabase/functions/` SMS endpoint and daily reminders

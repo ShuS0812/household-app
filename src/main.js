@@ -1,0 +1,1121 @@
+import './styles.css';
+import { createStore } from './store.js';
+import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonths, dueDates, addDays, REMIND_DAYS } from './logic.js';
+import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
+import { classify, txKey, detectBills } from './import/categorize.js';
+import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
+import { icon } from './icons.js';
+
+const store = createStore();
+const app = document.getElementById('app');
+const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members'];
+const state = {
+  view: 'home',
+  data: Object.fromEntries(TABLE_NAMES.map(t => [t, []])),
+  me: { name: 'Me' },
+  cycleOffset: 0, taskFilter: 'all',
+  review: null, importResult: null,
+  busy: null, error: null, toast: null,
+};
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const D = iso => parseISO(iso);
+const fmtDate = iso => iso ? D(iso).toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+const fmtShort = iso => iso ? D(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
+const settings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
+const saveSettings = s => { try { localStorage.setItem('hh:settings', JSON.stringify({ ...settings(), ...s })); } catch {} };
+const disp = () => settings().display || 'MYR';
+const money = (amount, cur, opts) => { const s = show(amount, cur || 'MYR', disp(), opts); return `${esc(s.main)}${s.orig ? `<small class="orig">${esc(s.orig)}</small>` : ''}`; };
+const inDisp = (amount, cur) => convert(amount, cur || 'MYR', disp()) || 0;
+const F = (v, o) => esc(fmt(v, disp(), o));
+const people = () => {
+  if (store.kind === 'supabase' && state.data.members.length) return state.data.members.map(m => m.display_name);
+  return settings().names || ['Shu', 'Partner'];
+};
+const initial = n => (n || '?').trim()[0]?.toUpperCase() || '?';
+const personColor = n => (people().indexOf(n) === 1 ? 'var(--blue)' : people().indexOf(n) === 0 ? 'var(--brand)' : 'var(--grey)');
+const acct = id => state.data.accounts.find(a => a.id === id);
+const find = (t, id) => state.data[t].find(r => r.id === id);
+const today = () => todayISO();
+const pct = (a, b) => (b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0).toFixed(1);
+const ord = n => (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+function go(view) { if (location.hash.slice(1) === view) route(); else location.hash = view; }
+
+async function refresh() {
+  try {
+    if (store.kind === 'supabase' && !store.signedIn) { render(); return; }
+    const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(() => [])));
+    TABLE_NAMES.forEach((t, i) => (state.data[t] = res[i]));
+    state.me = await store.whoami();
+    await processInbox();
+  } catch (e) { state.error = e.message || String(e); }
+  render();
+  notifyDueBills();
+}
+
+async function act(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); } catch (e) { state.error = e.message || String(e); render(); }
+}
+function toast(msg) { state.toast = msg; render(); setTimeout(() => { state.toast = null; render(); }, 2200); }
+
+// ---------- money model ----------
+const startDay = () => Number(settings().startDay || 25);
+const cycleAt = (off = 0) => cycleFor(today(), startDay(), state.cycleOffset + off);
+const planFor = start => state.data.budget_plans.find(p => p.cycle_start === start);
+const lastPlan = () => [...state.data.budget_plans].sort((a, b) => b.cycle_start.localeCompare(a.cycle_start))[0];
+const spends = () => state.data.transactions.filter(t => t.kind === 'spend' && t.amount < 0);
+const occurrences = opts => billOccurrences(state.data.bills, state.data.bill_events, today(), opts);
+
+function cycleSummary(cyc) {
+  const plan = planFor(cyc.start);
+  const spentBy = {};
+  let spent = 0, income = 0, invested = 0;
+  for (const t of state.data.transactions) {
+    if (t.date < cyc.start || t.date > cyc.end) continue;
+    const v = inDisp(t.amount, t.currency);
+    if (t.kind === 'spend' && v < 0) { const c = t.category || 'Other'; spentBy[c] = (spentBy[c] || 0) - v; spent -= v; }
+    else if (t.kind === 'income' && v > 0) income += v;
+    else if (t.kind === 'invest' && v < 0) invested -= v;
+  }
+  // Bills still to pay this cycle. Paid ones already appear as spending.
+  const occ = billOccurrences(state.data.bills, state.data.bill_events, cyc.start, { aheadDays: 40, lookbackDays: 0 }).filter(o => o.due_date <= cyc.end);
+  const billsDue = occ.filter(o => o.state !== 'paid' && o.state !== 'skipped').reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
+  const billsAll = occ.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
+  const pc = plan?.currency || 'MYR';
+  const planIncome = plan ? convert(plan.income, pc, disp()) : income;
+  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: spentBy[c.name] || 0 }));
+  for (const [name, v] of Object.entries(spentBy)) if (!cats.some(c => c.name === name)) cats.push({ name, limit: 0, spent: v });
+  const planned = cats.reduce((s, c) => s + (c.limit || 0), 0);
+  const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
+  return { plan, cats, spent, income, invested, billsDue, billsAll, planIncome, investTarget,
+    left: planIncome - spent - billsDue, unplanned: planIncome - billsAll - planned - investTarget };
+}
+const thisCycle = () => cycleFor(today(), startDay());
+
+// ---------- reminders ----------
+async function notifyDueBills() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  let sent = {}; try { sent = JSON.parse(localStorage.getItem('hh:notified') || '{}'); } catch {}
+  const reg = await navigator.serviceWorker?.getRegistration();
+  for (const o of occurrences().filter(o => o.state === 'action')) {
+    const key = `${o.bill.id}|${o.due_date}`;
+    if (sent[key] === today()) continue;
+    const body = `${fmt(o.bill.amount, o.bill.currency)} due ${relativeDay(o.daysLeft)}. Fund ${acct(o.bill.account_id)?.name || 'the account'} and tap "Account funded".`;
+    const opts = { body, tag: key, icon: 'icon-192.png', requireInteraction: true };
+    try { if (reg) reg.showNotification(`Fund: ${o.bill.name}`, opts); else new Notification(`Fund: ${o.bill.name}`, opts); } catch {}
+    sent[key] = today();
+  }
+  try { localStorage.setItem('hh:notified', JSON.stringify(sent)); } catch {}
+}
+
+function icsForBills() {
+  const end = addMonths(today(), 12);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const e = s => String(s).replace(/[,;]/g, m => '\\' + m);
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//household-app//bills//EN'];
+  for (const b of state.data.bills.filter(b => b.active !== false)) {
+    for (const d of dueDates(b, today(), end)) {
+      const ymd = d.replace(/-/g, '');
+      L.push('BEGIN:VEVENT', `UID:${b.id}-${ymd}@household`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${ymd}`, `DTEND;VALUE=DATE:${addDays(d, 1).replace(/-/g, '')}`,
+        `SUMMARY:${e(`Bill: ${b.name} ${fmt(b.amount, b.currency)}`)}`, `DESCRIPTION:${e('Fund the account and tap Account funded in the app.')}`,
+        'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e(`Fund ${b.name}`)}`, `TRIGGER:-P${REMIND_DAYS}D`, 'END:VALARM', 'END:VEVENT');
+    }
+  }
+  L.push('END:VCALENDAR');
+  return L.join('\r\n');
+}
+
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+// ---------- shared UI pieces ----------
+const TABS = [['home', 'Home', 'home'], ['budget', 'Budget', 'pie'], ['bills', 'Bills', 'card'], ['invest', 'Invest', 'trend'], ['todos', 'To-dos', 'check']];
+const TAB_OF = { insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home' };
+
+function curToggle(cls = '') {
+  return `<div class="cur ${cls}" role="group" aria-label="Show amounts in">${['MYR', 'INR'].map(c =>
+    `<button data-act="cur" data-c="${c}" class="${disp() === c ? 'on' : ''}" aria-pressed="${disp() === c}">${c}</button>`).join('')}</div>`;
+}
+const back = (to, label) => `<a class="back" href="#${to}">${icon('left', 16)}${esc(label)}</a>`;
+const bankTag = a => a ? `<span class="bank b-${esc((a.bank || '').toLowerCase())}">${esc(a.bank || a.name)}</span>` : '';
+
+function render() {
+  if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
+  const views = { home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todosView, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
+  const v = views[state.view] ? state.view : 'home';
+  const active = TAB_OF[v] || v;
+  const badge = occurrences().filter(o => o.state === 'action').length;
+  const noTabs = v === 'add' || v === 'review';
+  app.innerHTML = `
+    ${state.error ? `<div class="banner error" role="alert">${esc(state.error)} <button class="link" data-act="dismiss">Dismiss</button></div>` : ''}
+    ${state.busy ? `<div class="banner busy" role="status">${esc(state.busy)}</div>` : ''}
+    <main class="v-${v} ${noTabs ? 'notabs' : ''}">${views[v]()}</main>
+    ${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ''}
+    ${v === 'home' ? `<a class="fab" href="#add" aria-label="Add">${icon('plus', 26)}</a>` : ''}
+    ${noTabs ? '' : `<nav class="tabs">${TABS.map(([id, label, ic]) => `<a href="#${id}" class="${active === id ? 'on' : ''}" ${active === id ? 'aria-current="page"' : ''}><span class="ic">${icon(ic, 24)}${id === 'bills' && badge ? `<b class="badge">${badge}</b>` : ''}</span>${label}</a>`).join('')}</nav>`}`;
+}
+
+function loginView() {
+  return `<main class="login"><div class="card"><h1>Our Household</h1><p class="muted">Sign in with the account set up for you.</p>
+    <form data-form="login"><label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="primary wide">Sign in</button></form>${state.error ? `<p class="red">${esc(state.error)}</p>` : ''}</div></main>`;
+}
+
+// ---------- Home ----------
+function homeView() {
+  const now = new Date(), h = now.getHours();
+  const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const action = occurrences().filter(o => o.state === 'action');
+  const actionTotal = action.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
+  const cyc = thisCycle();
+  const sum = cycleSummary(cyc);
+  const daysToPay = Math.round((D(addDays(cyc.end, 1)) - D(today())) / 86400000);
+  const inv = investTotals();
+  const tasks = state.data.tasks.filter(t => (!t.done && (!t.due_date || t.due_date <= today())) || (t.done && (t.done_at || '').slice(0, 10) === today())).slice(0, 4);
+  const notif = 'Notification' in window && Notification.permission === 'default';
+  return `
+    <header class="top">
+      <div><div class="muted sm">${now.toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'short' })}</div><h1>${greet}, ${esc(state.me.name)}</h1></div>
+      <div class="row gap">${curToggle('sm')}<a href="#prefs" class="avatars" aria-label="Settings">${people().map(p => `<span style="background:${personColor(p)}">${esc(initial(p))}</span>`).join('')}</a></div>
+    </header>
+    ${notif ? `<div class="banner">Get an alert when a bill needs funding. <button data-act="notify">Turn on</button></div>` : ''}
+    ${action.length ? `<section class="alert">
+      <div class="row"><h2>${action.length} bill${action.length > 1 ? 's need' : ' needs'} funding</h2><b>${F(actionTotal)}</b></div>
+      ${action.map(o => `<div class="mini">
+        <div><div class="b">${esc(o.bill.name)} · ${o.bill.variable ? '~' : ''}${money(o.bill.amount, o.bill.currency)}</div><div class="sm muted">Due ${fmtDate(o.due_date)}${acct(o.bill.account_id) ? ` · from ${esc(acct(o.bill.account_id).name)}` : ''}</div></div>
+        <button class="primary" data-act="funded" data-bill="${o.bill.id}" data-due="${o.due_date}">Funded</button></div>`).join('')}
+    </section>` : `<a class="card ok row" href="#bills"><span class="row gap">${icon('check', 20)}Nothing to fund in the next ${REMIND_DAYS} days</span>${icon('right', 16)}</a>`}
+    <a class="card link-card" href="#budget">
+      <div class="row sm muted"><span>Left this month</span><span>${daysToPay} day${daysToPay === 1 ? '' : 's'} to payday</span></div>
+      ${sum.plan ? `<div class="big">${F(sum.left, { decimals: 0 })} <span class="muted md">of ${F(sum.planIncome, { decimals: 0 })}</span></div>
+      <div class="stack"><i style="width:${pct(sum.billsAll, sum.planIncome)}%;background:var(--slate)"></i><i style="width:${pct(sum.spent, sum.planIncome)}%;background:var(--brand)"></i></div>
+      <div class="row sm muted wrap"><span>Bills ${F(sum.billsAll, { decimals: 0 })}</span><span>Spent ${F(sum.spent, { decimals: 0 })}</span><span class="${sum.left < 0 ? 'red' : 'green'} b">${sum.left < 0 ? 'Over plan' : 'On track'}</span></div>`
+      : `<div class="big">Plan this month</div><div class="sm muted">Spent so far ${F(sum.spent, { decimals: 0 })}. Set income and limits to see what's left.</div>`}
+    </a>
+    <a class="card dark row" href="#invest">
+      <div><div class="sm dim">Investments</div><div class="big2">${F(inv.total, { decimals: 0 })}</div></div>
+      <div class="right"><div class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</div><div class="sm dim">since last update</div></div>
+    </a>
+    <section>
+      <div class="row"><h2>Today</h2><a href="#todos" class="sm b">All to-dos</a></div>
+      ${tasks.length ? tasks.map(taskItem).join('') : '<p class="empty">Nothing due today.</p>'}
+    </section>`;
+}
+
+// ---------- Budget ----------
+function budgetView() {
+  const cyc = cycleAt();
+  const sum = cycleSummary(cyc);
+  const daysLeft = Math.max(0, Math.round((D(cyc.end) - D(today())) / 86400000) + 1);
+  const perDay = daysLeft && state.cycleOffset === 0 ? sum.left / daysLeft : null;
+  const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
+  const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
+  return `
+    <header class="top"><h1>Budget</h1><div class="row gap">${curToggle('sm')}<a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
+    <div class="cycle">
+      <button data-act="cyc" data-d="-1" aria-label="Previous month">${icon('left', 18)}</button>
+      <div><b>${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</b><div class="sm muted">Starts on the ${startDay()}${ord(startDay())} · <button class="link sm" data-act="start-day">change</button></div></div>
+      <button data-act="cyc" data-d="1" aria-label="Next month">${icon('right', 18)}</button>
+    </div>
+    ${sum.plan ? `
+    <section class="hero">
+      <div class="sm dim">Left to spend</div>
+      <div class="huge">${F(sum.left, { decimals: 0 })}</div>
+      ${perDay !== null ? `<div class="sm dim">About ${F(perDay, { decimals: 0 })} a day for the next ${daysLeft} days</div>` : ''}
+      <div class="tri">
+        <div><small>Income</small><b>${F(sum.planIncome, { decimals: 0 })}</b></div>
+        <div><small>Bills due</small><b>${F(sum.billsDue, { decimals: 0 })}</b></div>
+        <div><small>Spent</small><b>${F(sum.spent, { decimals: 0 })}</b></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
+      ${sum.cats.filter(c => c.limit || c.spent).map(c => {
+        const p = c.limit ? c.spent / c.limit : 1;
+        return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}</span><span class="${p > 0.85 ? 'amber' : 'muted'}">${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
+        <div class="bar"><i style="width:${Math.min(100, p * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></div>`;
+      }).join('')}
+      ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
+    </section>
+    ${hot || sum.unplanned > 0 ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}${sum.unplanned > 0 ? `${F(sum.unplanned, { decimals: 0 })} of income has no job yet. Move it to savings?` : ''}</div>` : ''}
+    ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per category. Bills come in from the Bills tab.</p>
+      <button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button>
+      <p class="sm muted">Spent so far: ${F(sum.spent)}</p></section>`}
+    <section>
+      <div class="row"><h2>Spending</h2><a class="chip" href="#add">${icon('plus', 14)} Add</a></div>
+      ${txs.slice(0, 60).map(txRow).join('') || '<p class="empty">Nothing logged in this period yet. Import a statement or paste bank SMS from Add.</p>'}
+      ${txs.length > 60 ? `<p class="sm muted">Showing 60 of ${txs.length}.</p>` : ''}
+    </section>`;
+}
+
+function txRow(t) {
+  const a = acct(t.account_id);
+  const src = { sms: ' · SMS', screenshot: ' · screenshot' }[t.source] || '';
+  return `<button class="line" data-act="tx-edit" data-id="${t.id}">
+    <span class="grow"><span class="b5">${esc(t.payee || (t.description || '').slice(0, 40) || t.category)}</span><br>
+    <small class="muted">${fmtShort(t.date)} · ${esc(t.category)}${a ? ` · ${esc(a.bank || a.name)}` : ''}${src}${t.by_name ? ` · ${esc(t.by_name)}` : ''}</small></span>
+    <span class="amt ${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.currency)}</span></button>`;
+}
+
+// ---------- Insights ----------
+function insightsView() {
+  const cyc = cycleAt();
+  const months = [];
+  for (let i = -5; i <= 0; i++) {
+    const c = cycleAt(i);
+    const total = spends().filter(t => t.date >= c.start && t.date <= c.end).reduce((s, t) => s - inDisp(t.amount, t.currency), 0);
+    months.push({ total, label: D(c.end).toLocaleDateString('en-MY', { month: 'short' }) });
+  }
+  const max = Math.max(1, ...months.map(m => m.total));
+  const elapsed = Math.round((Math.min(D(today()), D(cyc.end)) - D(cyc.start)) / 86400000);
+  const prev = cycleAt(-1);
+  const prevCut = state.cycleOffset === 0 ? addDays(prev.start, elapsed) : prev.end;
+  const by = (from, to) => { const o = {}; for (const t of spends()) if (t.date >= from && t.date <= to) o[t.category] = (o[t.category] || 0) - inDisp(t.amount, t.currency); return o; };
+  const now = by(cyc.start, cyc.end), then = by(prev.start, prevCut);
+  const rows = Object.keys({ ...now, ...then }).map(k => ({ k, v: now[k] || 0, p: then[k] || 0 })).sort((a, b) => b.v - a.v).slice(0, 7);
+  const big = rows.filter(r => r.p > 50 && r.v > 50).map(r => ({ ...r, ch: (r.v - r.p) / r.p })).sort((a, b) => Math.abs(b.ch) - Math.abs(a.ch))[0];
+  const places = {}, who = {};
+  for (const t of spends()) {
+    if (t.date < cyc.start || t.date > cyc.end) continue;
+    const v = -inDisp(t.amount, t.currency);
+    const k = t.payee || t.category; places[k] = places[k] || { n: 0, v: 0 }; places[k].n++; places[k].v += v;
+    const w = t.by_name || acct(t.account_id)?.owner || 'Shared'; who[w] = (who[w] || 0) + v;
+  }
+  const top = Object.entries(places).sort((a, b) => b[1].v - a[1].v).slice(0, 5);
+  const whoTotal = Object.values(who).reduce((a, b) => a + b, 0) || 1;
+  const past = months.slice(0, 5).filter(m => m.total);
+  const avg = past.reduce((s, m) => s + m.total, 0) / Math.max(1, past.length);
+  const days = Math.round((D(cyc.end) - D(cyc.start)) / 86400000) + 1;
+  const pace = elapsed > 3 && state.cycleOffset === 0 ? (months[5].total / Math.max(1, elapsed)) * days : null;
+  const short = v => F(v, { decimals: 0 }).replace(/(RM |₹)/, '');
+  return `
+    ${back('budget', 'Budget')}
+    <div class="sm muted">Insights · ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}${state.cycleOffset === 0 ? ' so far' : ''}</div>
+    <h1 class="h1b">${big ? `${esc(big.k)} is ${big.ch >= 0 ? 'up' : 'down'} ${Math.abs(Math.round(big.ch * 100))}% on this point last month` : 'Where the money went'}</h1>
+    <section class="card">
+      <h2 class="sm muted">Spending each month, excluding transfers and investments</h2>
+      <div class="cols">${months.map((m, i) => `<div class="colw"><span class="xs">${m.total >= 1000 ? (m.total / 1000).toFixed(1) + 'k' : short(m.total)}</span><i style="height:${Math.max(2, (m.total / max) * 90)}px" class="${i === 5 ? 'now' : ''}"></i><span class="xs muted">${m.label}</span></div>`).join('')}</div>
+      ${pace ? `<p class="sm muted">At this pace this month ends near ${F(pace, { decimals: 0 })}, against a ${F(avg, { decimals: 0 })} monthly average.</p>` : ''}
+    </section>
+    <section class="card">
+      <h2 class="sm muted">Versus ${state.cycleOffset === 0 ? 'same point ' : ''}last month</h2>
+      ${rows.map(r => { const d = r.p ? (r.v - r.p) / r.p : null; return `<div class="row line3 sm"><span>${esc(r.k)}</span><span><b>${F(r.v, { decimals: 0 })}</b> <span class="delta ${d > 0 ? 'red' : 'green'}">${d === null ? 'new' : `${d > 0 ? '+' : ''}${Math.round(d * 100)}%`}</span></span></div>`; }).join('') || '<p class="empty">No spending yet.</p>'}
+    </section>
+    <div class="grid2">
+      <section class="card sm"><h2 class="sm muted">Top places</h2>${top.map(([k, v]) => `<div>${esc(k)}${v.n > 1 ? ` ×${v.n}` : ''} · ${F(v.v, { decimals: 0 })}</div>`).join('') || '<div class="muted">None yet</div>'}</section>
+      <section class="card sm"><h2 class="sm muted">Who paid</h2>
+        <div class="stack">${Object.entries(who).map(([w, v]) => `<i style="width:${pct(v, whoTotal)}%;background:${personColor(w)}"></i>`).join('')}</div>
+        ${Object.entries(who).map(([w, v]) => `<div>${esc(w)} ${F(v, { decimals: 0 })} · ${Math.round((v / whoTotal) * 100)}%</div>`).join('') || '<div class="muted">None yet</div>'}</section>
+    </div>`;
+}
+
+
+// ---------- Compare: MTD, YTD, month by month ----------
+// Totals for any date range, in the display currency.
+function totals(from, to) {
+  const r = { income: 0, spent: 0, bills: 0, invested: 0, byCat: {} };
+  const billNames = new Set(state.data.bills.map(b => b.name.toLowerCase()));
+  for (const t of state.data.transactions) {
+    if (t.date < from || t.date > to) continue;
+    const v = inDisp(t.amount, t.currency);
+    const namedBill = v < 0 && t.kind !== 'invest' && billNames.has((t.payee || '').toLowerCase());
+    if (namedBill) { r.bills -= v; continue; }
+    if (t.kind === 'income' && v > 0) r.income += v;
+    else if (t.kind === 'invest' && v < 0) r.invested -= v;
+    else if (t.kind === 'spend' && v < 0) {
+      const isBill = /Rent|Insurance/.test(t.category || '');
+      if (isBill) r.bills -= v; else { r.spent -= v; const c = t.category || 'Other'; r.byCat[c] = (r.byCat[c] || 0) - v; }
+    }
+  }
+  r.out = r.spent + r.bills;
+  r.saved = r.income - r.out - r.invested;
+  r.rate = r.income > 0 ? (r.saved + r.invested) / r.income : null;
+  return r;
+}
+// Investment portfolio value on a date, from the value history.
+function portfolioOn(date) {
+  let sum = 0;
+  for (const i of state.data.investments) {
+    const vals = state.data.investment_values.filter(v => v.investment_id === i.id && v.date <= date).sort((a, b) => a.date.localeCompare(b.date));
+    const v = vals.length ? vals.at(-1).value : (i.value_date && i.value_date <= date ? i.value : null);
+    if (v !== null && v !== undefined) sum += inDisp(v, i.currency);
+  }
+  return sum;
+}
+const pctCh = (a, b) => (b > 0 ? (a - b) / b : null);
+const chip = (now, then, goodUp) => {
+  const d = pctCh(now, then);
+  if (d === null || !isFinite(d)) return '<span class="delta muted">–</span>';
+  const good = goodUp ? d >= 0 : d <= 0;
+  return `<span class="delta ${good ? 'green' : 'red'}">${d > 0 ? '+' : ''}${Math.round(d * 100)}%</span>`;
+};
+const K = v => { const a = Math.abs(v); const s = disp() === 'INR' ? (a >= 1e5 ? `${(a / 1e5).toFixed(1)}L` : a >= 1e3 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0)) : (a >= 1e3 ? `${(a / 1e3).toFixed(1)}k` : a.toFixed(0)); return (v < 0 ? '-' : '') + s; };
+
+function kpiRows(now, then, thenLabel) {
+  const row = (label, a, b, goodUp, cls = '') => `<div class="kpi ${cls}"><span>${label}</span><b>${F(a, { decimals: 0 })}</b><span class="xs muted">${F(b, { decimals: 0 })}</span>${chip(a, b, goodUp)}</div>`;
+  return `<div class="kpi head xs muted"><span></span><span>Now</span><span>${esc(thenLabel)}</span><span></span></div>
+    ${row('Income', now.income, then.income, true)}
+    ${row('Day-to-day spending', now.spent, then.spent, false)}
+    ${row('Bills paid', now.bills, then.bills, false)}
+    ${row('Invested', now.invested, then.invested, true)}
+    ${row('Left over', now.saved, then.saved, true, 'strong')}
+    <div class="kpi"><span>Saving rate</span><b>${now.rate === null ? '–' : Math.round(now.rate * 100) + '%'}</b><span class="xs muted">${then.rate === null ? '–' : Math.round(then.rate * 100) + '%'}</span><span></span></div>`;
+}
+
+function compareView() {
+  const mode = state.cmp || 'mtd';
+  const seg = `<div class="seg">${[['mtd', 'This month'], ['ytd', 'Year to date'], ['mom', 'Month by month']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="cmp" data-m="${k}">${l}</button>`).join('')}</div>`;
+  const head = `${back('budget', 'Budget')}<header class="top"><h1>Compare</h1>${curToggle('sm')}</header>${seg}`;
+  return head + (mode === 'ytd' ? ytdBody() : mode === 'mom' ? momBody() : mtdBody());
+}
+
+function mtdBody() {
+  const cyc = thisCycle(), prev = cycleFor(today(), startDay(), -1);
+  const elapsed = Math.round((D(today()) - D(cyc.start)) / 86400000);
+  const prevCut = addDays(prev.start, elapsed);
+  const now = totals(cyc.start, today()), then = totals(prev.start, prevCut);
+  const sum = cycleSummary(cyc);
+  const days = Math.round((D(cyc.end) - D(cyc.start)) / 86400000) + 1;
+  const through = (elapsed + 1) / days;
+  const pv0 = portfolioOn(addDays(cyc.start, -1)), pv1 = portfolioOn(today());
+  const cats = sum.cats.filter(c => c.limit || (c.spent && !/Rent|Insurance|Credit card/.test(c.name))).sort((a, b) => (b.spent / (b.limit || 1)) - (a.spent / (a.limit || 1)));
+  return `
+    <section class="hero">
+      <div class="sm dim">Month to date · ${fmtShort(cyc.start)} – ${fmtShort(today())} · day ${elapsed + 1} of ${days}</div>
+      <div class="huge">${F(now.out, { decimals: 0 })}</div>
+      <div class="sm dim">spent including bills, against ${F(then.out, { decimals: 0 })} by this day last month</div>
+      <div class="pace"><i style="width:${(through * 100).toFixed(1)}%"></i><b style="left:${Math.min(100, sum.planIncome ? (now.out / sum.planIncome) * 100 : 0).toFixed(1)}%"></b></div>
+      <div class="xs dim">Bar: how far through the month. Marker: share of income spent.</div>
+    </section>
+    <section class="card">${kpiRows(now, then, 'Last month')}</section>
+    ${sum.plan ? `<section class="card"><div class="row"><h2>Budget vs actual</h2><span class="xs muted">${Math.round(through * 100)}% of month gone</span></div>
+      ${cats.map(c => { const p = c.limit ? c.spent / c.limit : null; return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}</span><span>${F(c.spent, { decimals: 0 })} <span class="muted">/ ${F(c.limit, { decimals: 0 })}</span> ${p === null ? '<span class="pill">no plan</span>' : `<span class="delta ${p > through + 0.1 ? 'red' : 'green'}">${Math.round(p * 100)}%</span>`}</span></div>
+        <div class="bar mark"><i style="width:${Math.min(100, (p ?? 1) * 100)}%" class="${p > 1 ? 'over' : p > through + 0.1 ? 'warn' : ''}"></i><b style="left:${(through * 100).toFixed(1)}%"></b></div></div>`; }).join('')}
+      <p class="xs muted">The line in each bar is where you'd be if spending evenly through the month.</p></section>` : `<section class="card"><p class="muted">Set this month's plan on Budget to see budget vs actual.</p></section>`}
+    <section class="card row"><span><span class="sm muted">Investments this month</span><br><b class="big2">${F(pv1 - pv0, { sign: true, decimals: 0 })}</b></span><span class="right sm muted">Invested ${F(now.invested, { decimals: 0 })}${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''}<br>Portfolio ${F(pv1, { decimals: 0 })}</span></section>`;
+}
+
+function ytdBody() {
+  // Year to date in budget months: from the budget month that contains 1 January.
+  const y = today().slice(0, 4), start = cycleFor(`${y}-01-01`, startDay()).start;
+  const lyStart = cycleFor(`${+y - 1}-01-01`, startDay()).start, lyCut = `${+y - 1}${today().slice(4)}`;
+  const now = totals(start, today()), then = totals(lyStart, lyCut);
+  const hasLy = state.data.transactions.some(t => t.date >= lyStart && t.date <= lyCut);
+  const months = [];
+  for (let c = cycleFor(start, startDay()); c.start <= today(); c = cycleFor(addDays(c.end, 1), startDay())) {
+    months.push({ label: D(c.end).toLocaleDateString('en-MY', { month: 'short' }), ...totals(c.start, c.end < today() ? c.end : today()) });
+  }
+  const max = Math.max(1, ...months.map(m => Math.max(m.income, m.out + m.invested)));
+  const n = months.filter(m => m.income || m.out).length || 1;
+  const cats = Object.entries(now.byCat).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const catTotal = cats.reduce((s, [, v]) => s + v, 0) || 1;
+  const firstVal = state.data.investment_values.map(v => v.date).sort()[0];
+  const base = firstVal && firstVal > start ? firstVal : addDays(start, -1);
+  const pv0 = portfolioOn(base), pv1 = portfolioOn(today());
+  return `
+    <section class="hero">
+      <div class="sm dim">Year to date · ${fmtShort(start)} – ${fmtShort(today())} (budget months)</div>
+      <div class="huge">${F(now.saved + now.invested, { decimals: 0 })}</div>
+      <div class="sm dim">kept or invested · ${now.rate === null ? '' : `${Math.round(now.rate * 100)}% of income`}</div>
+      <div class="tri"><div><small>Income</small><b>${F(now.income, { decimals: 0 })}</b></div><div><small>Spent + bills</small><b>${F(now.out, { decimals: 0 })}</b></div><div><small>Invested</small><b>${F(now.invested, { decimals: 0 })}</b></div></div>
+    </section>
+    <section class="card"><h2 class="sm muted">Each month: income vs where it went</h2>
+      <div class="cols two">${months.map(m => `<div class="colw"><span class="xs">${K(m.income - m.out - m.invested)}</span><span class="pairbar"><i class="inc" style="height:${Math.max(2, (m.income / max) * 100)}px"></i><i class="outs" style="height:${Math.max(2, ((m.out + m.invested) / max) * 100)}px"><em style="height:${(m.out + m.invested) ? (m.invested / (m.out + m.invested)) * 100 : 0}%"></em></i></span><span class="xs muted">${m.label}</span></div>`).join('')}</div>
+      <div class="legend"><span><i style="background:#CFE3DB"></i>Income</span><span><i style="background:var(--slate)"></i>Spent + bills</span><span><i style="background:var(--blue)"></i>Invested</span><span>Number on top: left over</span></div>
+      <p class="sm muted">Monthly average: income ${F(now.income / n, { decimals: 0 })}, spending ${F(now.out / n, { decimals: 0 })}, investing ${F(now.invested / n, { decimals: 0 })}.</p></section>
+    ${hasLy ? `<section class="card">${kpiRows(now, then, `${+y - 1} same point`)}</section>` : ''}
+    <section class="card"><h2 class="sm muted">Day-to-day spending by category, ${y}</h2>
+      ${cats.map(([k, v]) => `<div class="cat"><div class="row sm"><span class="b5">${esc(k)}</span><span>${F(v, { decimals: 0 })} <span class="muted">· ${F(v / n, { decimals: 0 })}/mo</span></span></div><div class="bar"><i style="width:${pct(v, cats[0][1])}%"></i></div></div>`).join('') || '<p class="empty">No spending yet this year.</p>'}
+      ${cats.length ? `<p class="xs muted">Top ${cats.length} categories, ${F(catTotal, { decimals: 0 })} in all. Bills are counted separately: ${F(now.bills, { decimals: 0 })}.</p>` : ''}</section>
+    <section class="card row"><span><span class="sm muted">Investments since ${fmtShort(base === addDays(start, -1) ? start : base)}</span><br><b class="big2">${F(pv1 - pv0, { sign: true, decimals: 0 })}</b></span><span class="right sm muted">${pv0 ? `${chip(pv1, pv0, true)}<br>` : ''}Portfolio ${F(pv1, { decimals: 0 })}<br>of which you put in ${F(now.invested, { decimals: 0 })}</span></section>`;
+}
+
+function momBody() {
+  const cols = [];
+  for (let i = -5; i <= 0; i++) {
+    const c = cycleFor(today(), startDay(), i);
+    const to = c.end < today() ? c.end : today();
+    const t = totals(c.start, to);
+    const plan = planFor(c.start);
+    const pc = plan?.currency || 'MYR';
+    const planned = plan ? plan.categories.reduce((s, x) => s + convert(x.limit || 0, pc, disp()), 0) : null;
+    cols.push({ label: D(c.end).toLocaleDateString('en-MY', { month: 'short' }), cur: i === 0, ...t, planned, pv: portfolioOn(to), pv0: portfolioOn(addDays(c.start, -1)) });
+  }
+  const cats = [...new Set(cols.flatMap(c => Object.keys(c.byCat)))].map(k => ({ k, tot: cols.reduce((s, c) => s + (c.byCat[k] || 0), 0) })).sort((a, b) => b.tot - a.tot).slice(0, 8).map(x => x.k);
+  const cell = (v, prev, goodUp, cur) => `<td class="${cur ? 'cur' : ''}">${K(v)}${prev !== undefined && prev > 0 && Math.abs((v - prev) / prev) >= 0.15 ? `<i class="${(v > prev) === goodUp ? 'up' : 'dn'}">${v > prev ? '▲' : '▼'}</i>` : ''}</td>`;
+  const line = (label, key, goodUp, cls = '') => `<tr class="${cls}"><th>${label}</th>${cols.map((c, i) => cell(c[key] ?? 0, i ? cols[i - 1][key] : undefined, goodUp, c.cur)).join('')}</tr>`;
+  return `
+    <p class="sm muted">Each column is one budget month (starting on the ${startDay()}${ord(startDay())}). Amounts in ${disp()}, ▲▼ marks a change of 15% or more. This month is so far.</p>
+    <div class="card flush tablewrap"><table class="mom">
+      <thead><tr><th></th>${cols.map(c => `<th class="${c.cur ? 'cur' : ''}">${c.label}</th>`).join('')}</tr></thead>
+      <tbody>
+        ${line('Income', 'income', true)}
+        ${line('Day-to-day', 'spent', false)}
+        <tr class="sub"><th>Budget</th>${cols.map(c => `<td class="${c.cur ? 'cur' : ''}">${c.planned === null ? '–' : K(c.planned)}</td>`).join('')}</tr>
+        <tr class="sub"><th>vs budget</th>${cols.map(c => c.planned ? `<td class="${c.cur ? 'cur ' : ''}${c.spent > c.planned ? 'red' : 'green'}">${Math.round((c.spent / c.planned) * 100)}%</td>` : `<td class="${c.cur ? 'cur' : ''}">–</td>`).join('')}</tr>
+        ${line('Bills', 'bills', false)}
+        ${line('Invested', 'invested', true)}
+        ${line('Left over', 'saved', true, 'strong')}
+        <tr><th>Saving rate</th>${cols.map(c => `<td class="${c.cur ? 'cur' : ''}">${c.rate === null ? '–' : Math.round(c.rate * 100) + '%'}</td>`).join('')}</tr>
+        <tr class="sec"><th colspan="${cols.length + 1}">Investments</th></tr>
+        <tr><th>Portfolio</th>${cols.map(c => `<td class="${c.cur ? 'cur' : ''}">${K(c.pv)}</td>`).join('')}</tr>
+        <tr><th>Change</th>${cols.map(c => `<td class="${c.cur ? 'cur ' : ''}${c.pv - c.pv0 >= 0 ? 'green' : 'red'}">${c.pv0 ? (c.pv - c.pv0 >= 0 ? '+' : '') + K(c.pv - c.pv0) : '–'}</td>`).join('')}</tr>
+        <tr class="sec"><th colspan="${cols.length + 1}">Categories</th></tr>
+        ${cats.map(k => `<tr><th>${esc(k)}</th>${cols.map((c, i) => cell(c.byCat[k] || 0, i ? cols[i - 1].byCat[k] || 0 : undefined, false, c.cur)).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+}
+
+// ---------- Bills ----------
+function occCard(o) {
+  const b = o.bill, ev = o.event, a = acct(b.account_id);
+  const who = ev?.by_name ? ` by ${esc(ev.by_name)}` : '';
+  const amt = `${b.variable ? '~' : ''}${money(b.amount, b.currency)}`;
+  const sub = `${fmtDate(o.due_date)}${a ? ` · ${esc(a.name)}` : ''}${b.variable ? ' · varies' : ''}`;
+  if (o.state === 'action') return `<div class="card occ action">
+    <div class="row"><b>${esc(b.name)}</b><b class="amt">${amt}</b></div>
+    <div class="row sm muted"><span>${sub}</span><span class="pill red">${o.daysLeft < 0 ? `${-o.daysLeft}d overdue` : o.daysLeft === 0 ? 'today' : `in ${o.daysLeft} day${o.daysLeft > 1 ? 's' : ''}`}</span></div>
+    <div class="actions"><button class="primary grow" data-act="funded" data-bill="${b.id}" data-due="${o.due_date}">Account funded</button><button data-act="paid" data-bill="${b.id}" data-due="${o.due_date}">Paid</button></div></div>`;
+  const pill = { funded: `<span class="pill green">Funded${who}</span>`, paid: `<span class="pill">Paid${who}</span>`, skipped: '<span class="pill">Skipped</span>' }[o.state] || `<span class="xs muted">${relativeDay(o.daysLeft)}</span>`;
+  return `<div class="line2 occ ${o.state}">
+    <div class="row gap grow">${bankTag(a)}<div><b>${esc(b.name)}</b><div class="sm muted">${sub}</div></div></div>
+    <div class="right"><b>${amt}</b><div>${pill}</div>
+    <div>${o.state === 'upcoming' ? `<button class="link xs" data-act="funded" data-bill="${b.id}" data-due="${o.due_date}">Mark funded</button>` : ''}${o.state === 'funded' ? `<button class="link xs" data-act="paid" data-bill="${b.id}" data-due="${o.due_date}">Paid</button>` : ''}${ev ? `<button class="link xs" data-act="undo-event" data-id="${ev.id}">Undo</button>` : ''}</div></div></div>`;
+}
+
+function billsView() {
+  const occ = occurrences();
+  const action = occ.filter(o => o.state === 'action');
+  const rest = occ.filter(o => o.state !== 'action' && o.daysLeft >= 0);
+  const total = action.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
+  return `
+    <header class="top"><div><h1>Bills</h1><div class="sm muted">Red ${REMIND_DAYS} days before it's due, until someone taps Account funded</div></div>${curToggle('sm')}</header>
+    ${action.length ? `<h2 class="red">Fund now · ${F(total)}</h2>${action.map(occCard).join('')}` : ''}
+    <div class="row"><h2>Coming up</h2><span class="row gap"><button class="chip" data-act="bill-new">${icon('plus', 14)} Bill</button><button class="chip" data-act="ics">${icon('cal', 14)} Calendar</button></span></div>
+    <div class="card flush">${rest.map(occCard).join('') || '<p class="empty pad">No bills yet. Import a statement from Add and I will suggest them.</p>'}</div>
+    <details class="allbills"><summary><h2>All bills (${state.data.bills.length})</h2></summary>
+      ${state.data.bills.slice().sort((a, b) => a.name.localeCompare(b.name)).map(b => `<button class="line" data-act="bill-edit" data-id="${b.id}"><span class="grow"><span class="b5">${esc(b.name)}</span>${b.active === false ? ' <span class="pill">paused</span>' : ''}<br><small class="muted">${freqLabel(b)}${acct(b.account_id) ? ` · ${esc(acct(b.account_id).name)}` : ''}</small></span><span class="amt">${b.variable ? '~' : ''}${money(b.amount, b.currency)}</span></button>`).join('') || '<p class="empty">None yet.</p>'}
+    </details>`;
+}
+function freqLabel(b) {
+  if (b.frequency === 'once') return `Once on ${fmtDate(b.start_date)}`;
+  if (b.frequency === 'yearly') return `Yearly on ${fmtShort(b.start_date)}`;
+  const d = D(b.start_date).getDate();
+  return `Monthly on the ${d}${ord(d)}`;
+}
+
+// ---------- Invest ----------
+const INV_TYPES = ['EPF', 'ASB / ASNB', 'Stocks (Malaysia)', 'Stocks & ETFs (US)', 'Mutual funds (India)', 'PPF', 'Fixed deposit', 'Gold', 'Insurance savings', 'Other'];
+const INV_COLORS = ['#1F5C4D', '#2F6BD8', '#C98A00', '#8A93A6', '#D9472B', '#6A4FB3', '#2B8A9E', '#B08D2E', '#5E6661', '#A9AFAB'];
+const invColor = k => INV_COLORS[Math.max(0, INV_TYPES.indexOf(k))];
+function investTotals() {
+  let total = 0, prev = 0;
+  for (const i of state.data.investments) { total += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
+  return { total, change: total - prev };
+}
+function investView() {
+  const inv = investTotals();
+  const hist = {};
+  for (const v of state.data.investment_values) { const i = find('investments', v.investment_id); if (!i) continue; const m = v.date.slice(0, 7); (hist[m] = hist[m] || {})[i.id] = inDisp(v.value, i.currency); }
+  const last = {};
+  const series = Object.keys(hist).sort().slice(-12).map(m => { Object.assign(last, hist[m]); return Object.values(last).reduce((a, b) => a + b, 0); });
+  const byType = {};
+  for (const i of state.data.investments) byType[i.type || 'Other'] = (byType[i.type || 'Other'] || 0) + inDisp(i.value, i.currency);
+  const sum = cycleSummary(thisCycle());
+  return `
+    <section class="darkhead">
+      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}<button class="ghost" data-act="inv-new">${icon('plus', 16)} Add</button></div></div>
+      <div class="sm dim">Household total · both of you</div>
+      <div class="huge">${F(inv.total, { decimals: 0 })}</div>
+      <div class="sm"><span class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</span> <span class="dim">since last values</span></div>
+      ${series.length > 1 ? spark(series) : '<p class="sm dim">Update values each month and the trend line appears here.</p>'}
+    </section>
+    ${Object.keys(byType).length ? `<section><h2 class="sm muted">Mix</h2>
+      <div class="stack tall">${Object.entries(byType).map(([k, v]) => `<i style="width:${pct(v, inv.total)}%;background:${invColor(k)}"></i>`).join('')}</div>
+      <div class="legend">${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span><i style="background:${invColor(k)}"></i>${esc(k)} ${Math.round((v / (inv.total || 1)) * 100)}%</span>`).join('')}</div></section>` : ''}
+    <div class="card flush">${state.data.investments.slice().sort((a, b) => inDisp(b.value, b.currency) - inDisp(a.value, a.currency)).map(i => {
+      const ch = i.prev_value !== null && i.prev_value !== undefined ? i.value - i.prev_value : null;
+      return `<button class="line2 full" data-act="inv-edit" data-id="${i.id}">
+        <span class="av" style="background:${personColor(i.owner)}">${esc(i.owner === 'Joint' ? 'J' : initial(i.owner))}</span>
+        <span class="grow"><b>${esc(i.name)}</b><br><small class="muted">${esc(i.type || '')}${i.notes ? ` · ${esc(i.notes)}` : ''}${i.value_date ? ` · ${fmtShort(i.value_date)}` : ''}</small></span>
+        <span class="right"><b>${money(i.value, i.currency)}</b>${ch ? `<br><small class="${ch >= 0 ? 'green' : 'red'} b">${esc(fmt(convert(ch, i.currency, disp()), disp(), { sign: true, decimals: 0 }))}</small>` : ''}</span></button>`;
+    }).join('') || `<p class="empty pad">Add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold. Tap one to update its value whenever you get a statement.</p>`}</div>
+    <div class="card row sm"><span>Invested this month <b>${F(sum.invested, { decimals: 0 })}</b>${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })} plan` : ''}</span><a href="#budget" class="b">Plan</a></div>
+    <p class="sm muted">Money sent to Moomoo, Public Gold, PPF, SIPs and similar is counted here automatically from your statements.</p>`;
+}
+function spark(vals) {
+  const w = 340, h = 70, min = Math.min(...vals), max = Math.max(...vals), r = max - min || 1;
+  const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - 6 - ((v - min) / r) * (h - 12)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Total over the last ${vals.length} months"><polyline points="${pts}" fill="none" stroke="#7FE0B4" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// ---------- To-dos ----------
+function taskItem(t) {
+  const overdue = t.due_date && t.due_date < today() && !t.done;
+  const meta = [t.due_date ? `<span class="${overdue ? 'red' : ''}">${fmtShort(t.due_date)}</span>` : '', t.repeat && t.repeat !== 'none' ? t.repeat : '',
+    t.done ? `Done by ${esc(t.done_by || '')}` : t.last_done_by ? `Last done by ${esc(t.last_done_by)}` : t.created_by_name ? `Added by ${esc(t.created_by_name)}` : ''].filter(Boolean).join(' · ');
+  const who = t.assignee && t.assignee !== 'Anyone' ? t.assignee : null;
+  return `<div class="card task ${t.done ? 'done' : ''}">
+    <div class="yn" role="group" aria-label="Done?"><button class="${t.done ? 'on yes' : ''}" data-act="task-yes" data-id="${t.id}" aria-pressed="${!!t.done}">Yes</button><button class="${!t.done ? 'on no' : ''}" data-act="task-no" data-id="${t.id}" aria-pressed="${!t.done}">No</button></div>
+    <button class="grow plain" data-act="task-edit" data-id="${t.id}"><span class="t">${esc(t.title)}</span>${meta ? `<small class="muted">${meta}</small>` : ''}${stepsBar(t)}</button>
+    <span class="av sm" style="background:${who ? personColor(who) : 'var(--grey)'}" title="${esc(who || 'Anyone')}">${who ? esc(initial(who)) : '+'}</span></div>`;
+}
+function stepsBar(t) {
+  const st = t.steps || [];
+  if (!st.length) return '';
+  const d = st.filter(x => x.done).length;
+  return `<span class="steps"><span class="bar"><i style="width:${pct(d, st.length)}%"></i></span><small class="muted">${d}/${st.length} steps</small></span>`;
+}
+const weekStart = iso => { const d = D(iso); return addDays(iso, -((d.getDay() + 6) % 7)); }; // Monday
+function todoProgress() {
+  const log = state.data.task_log;
+  const t0 = today(), wk = weekStart(t0), wkEnd = addDays(wk, 6);
+  const day = r => (r.at || '').slice(0, 10);
+  const doneToday = log.filter(r => day(r) === t0).length;
+  const openToday = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date <= t0).length;
+  const doneWeek = log.filter(r => day(r) >= wk && day(r) <= t0);
+  const openWeek = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length;
+  const pToday = doneToday + openToday ? doneToday / (doneToday + openToday) : 1;
+  const pWeek = doneWeek.length + openWeek ? doneWeek.length / (doneWeek.length + openWeek) : 1;
+  const ppl = people();
+  const weeks = [];
+  for (let i = 7; i >= 0; i--) {
+    const a = addDays(wk, -7 * i), b = addDays(a, 6);
+    const rows = log.filter(r => day(r) >= a && day(r) <= b);
+    weeks.push({ label: `${D(a).getDate()}/${D(a).getMonth() + 1}`, n: rows.length, by: ppl.map(p => rows.filter(r => r.by_name === p).length) });
+  }
+  const max = Math.max(1, ...weeks.map(w => w.n));
+  let streak = 0; const days = new Set(log.map(day));
+  for (let d = days.has(t0) ? t0 : addDays(t0, -1); days.has(d); d = addDays(d, -1)) streak++;
+  const overdue = state.data.tasks.filter(t => !t.done && t.due_date && t.due_date < t0).length;
+  const ring = (p, label, sub) => `<div class="ringw"><svg viewBox="0 0 36 36" class="ring" role="img" aria-label="${label} ${Math.round(p * 100)}%"><circle cx="18" cy="18" r="15.5" class="trk"/><circle cx="18" cy="18" r="15.5" class="val" stroke-dasharray="${(p * 97.4).toFixed(1)} 97.4"/><text x="18" y="21.5">${Math.round(p * 100)}%</text></svg><div><b>${label}</b><br><small class="muted">${sub}</small></div></div>`;
+  return `<section class="card prog">
+    <div class="rings">${ring(pToday, 'Today', `${doneToday} done · ${openToday} left`)}${ring(pWeek, 'This week', `${doneWeek.length} done · ${openWeek} left`)}</div>
+    <div class="row sm"><span>${streak ? `🔥 ${streak}-day streak` : 'Tick one off to start a streak'}</span>${overdue ? `<span class="red b">${overdue} overdue</span>` : '<span class="green b">Nothing overdue</span>'}</div>
+    <div class="wk">${weeks.map((w, i) => `<div class="colw"><span class="xs">${w.n || ''}</span><span class="wkbar" style="height:${Math.max(2, (w.n / max) * 64)}px">${w.by.map((n, k) => n ? `<i style="flex:${n};background:${personColor(ppl[k])}"></i>` : '').join('')}</span><span class="xs muted wkl">${i === 7 ? 'Now' : w.label}</span></div>`).join('')}</div>
+    <div class="legend">${ppl.map((p, k) => `<span><i style="background:${personColor(p)}"></i>${esc(p)} ${doneWeek.filter(r => r.by_name === p).length} this week</span>`).join('')}<span>Done per week, last 8 weeks</span></div>
+  </section>`;
+}
+function todosView() {
+  const f = state.taskFilter;
+  const [a, b] = people();
+  const tasks = state.data.tasks.filter(t => f === 'all' || (f === 'chores' ? t.repeat && t.repeat !== 'none' : t.assignee === f));
+  const open = state.data.tasks.filter(t => !t.done).length;
+  const doneToday = state.data.tasks.filter(t => (t.done_at || t.last_done_at || '').slice(0, 10) === today()).length;
+  const week = addDays(today(), 7);
+  const byDue = (x, y) => (x.due_date || '').localeCompare(y.due_date || '');
+  const groups = [
+    ['Today and overdue', tasks.filter(t => !t.done && (!t.due_date || t.due_date <= today())).sort(byDue)],
+    ['This week', tasks.filter(t => !t.done && t.due_date > today() && t.due_date <= week).sort(byDue)],
+    ['Later', tasks.filter(t => !t.done && t.due_date > week).sort(byDue)],
+    ['Done', tasks.filter(t => t.done).sort((x, y) => (y.done_at || '').localeCompare(x.done_at || '')).slice(0, 10)],
+  ];
+  return `<header class="top"><h1>To-dos</h1><span class="sm muted">${open} open · ${doneToday} done today</span></header>
+    ${todoProgress()}
+    <form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do or chore…" required autocomplete="off"></label><button class="primary">Add</button></form>
+    <div class="seg">${[['all', 'Everyone'], [a, a], [b, b], ['chores', 'Chores']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="task-filter" data-f="${esc(k)}">${esc(l)}</button>`).join('')}</div>
+    ${groups.filter(g => g[1].length).map(([title, list]) => `<h2 class="sm muted">${title}</h2>${list.map(taskItem).join('')}`).join('') || '<p class="empty">Nothing here yet.</p>'}
+    <p class="sm muted">Tap a to-do to set who, when and whether it repeats. Yes on a repeating chore moves it to the next date.</p>`;
+}
+
+// ---------- Accounts ----------
+function accountsView() {
+  const accts = state.data.accounts;
+  const total = accts.reduce((s, a) => s + inDisp(a.balance || 0, a.currency), 0);
+  const year = today().slice(0, 4);
+  const abroad = state.data.transactions.filter(t => t.date.startsWith(year) && t.currency === 'MYR' && t.amount < 0 && /instarem|wise|remit/i.test(`${t.payee} ${t.description}`));
+  const abroadMyr = abroad.reduce((s, t) => s - t.amount, 0);
+  const ri = rateInfo();
+  return `${back('home', 'Home')}
+    <header class="top"><h1>Accounts</h1>${curToggle()}</header>
+    <section class="darkcard">
+      <div class="sm dim">Cash across ${accts.length} account${accts.length === 1 ? '' : 's'}, shown in ${disp()}</div>
+      <div class="huge">${F(total, { decimals: 0 })}</div>
+      <div class="sm dim">1 MYR = ₹${rate().toFixed(2)}${ri.manual ? ' (your rate)' : ri.date ? `, updated ${fmtShort(ri.date)}` : ' (approximate)'} · <button class="link mint sm" data-act="rate">${ri.manual ? 'change' : 'use my own rate'}</button></div>
+    </section>
+    ${accts.map(a => `<button class="card row full" data-act="acct-edit" data-id="${a.id}">
+      <span class="row gap"><span class="curbadge b-${esc((a.bank || '').toLowerCase())}">${esc(a.currency)}</span><span><b>${esc(a.name)}</b><br><small class="muted">${esc(a.owner || '')}${a.balance_date ? ` · balance on ${fmtShort(a.balance_date)}` : ''}</small></span></span>
+      <span class="right"><b>${F(convert(a.balance || 0, a.currency, disp()), { decimals: 0 })}</b>${a.currency !== disp() ? `<br><small class="muted">${esc(fmt(a.balance || 0, a.currency, { decimals: 0 }))}</small>` : ''}</span></button>`).join('') || '<p class="empty">Import a statement and the account appears here.</p>'}
+    <button class="chip" data-act="acct-new">${icon('plus', 14)} Add account</button>
+    ${abroad.length ? `<section class="card"><h2 class="sm muted">Money sent Malaysia to India, ${year}</h2>
+      <div class="row"><span class="big2">${F(convert(abroadMyr, 'MYR', disp()), { decimals: 0 })}</span><span class="sm muted">${esc(fmt(abroadMyr, 'MYR', { decimals: 0 }))} · ${abroad.length} transfers</span></div>
+      <div class="sm muted">Counted as transfers, not spending, so budgets stay accurate.</div></section>` : ''}
+    <p class="sm muted">Every screen follows the MYR / INR switch. Amounts in the other currency show their original underneath.</p>`;
+}
+
+// ---------- Add ----------
+function addView() {
+  const waiting = state.data.inbox.filter(i => !i.processed).length;
+  const recent = state.data.transactions.filter(t => t.source === 'sms' || t.source === 'screenshot').sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.date.localeCompare(a.date)).slice(0, 4);
+  const shared = store.kind === 'supabase';
+  return `<header class="top"><h1>Add</h1><a href="#home" class="iconbtn" aria-label="Close">${icon('x', 22)}</a></header>
+    ${state.importResult ? importResultView() : ''}
+    <section class="darkcard">
+      <div class="row gap">${icon('sms', 26, '#7FE0B4')}<span><b>Bank SMS</b><br><small class="dim">${shared ? `Arrive automatically once set up on each iPhone${waiting ? ` · ${waiting} waiting` : ''}` : 'Paste messages here. Automatic capture comes with the shared version.'}</small></span></div>
+      <button class="mintbtn" data-act="sms">Paste bank SMS</button>
+      <details class="dim sm"><summary>Set up automatic capture on iPhone</summary>
+        <ol>
+          <li>Open Shortcuts, then Automation, then New Automation, then Message.</li>
+          <li>Message contains <b>RM</b>. Make a second one for <b>INR</b>. Pick your banks as senders and choose Run Immediately.</li>
+          <li>Add the action Get Contents of URL with URL <code>${esc(smsEndpoint())}</code>, method POST, JSON body: <code>token</code> = <code>${esc(state.me.sms_token || '(shown here once the shared version is set up)')}</code>, <code>text</code> = Shortcut Input.</li>
+          <li>New bank messages then land in the app and get filed on their own.</li>
+        </ol></details>
+    </section>
+    <div class="grid2">
+      <label class="tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app</span><input type="file" accept="image/*" data-act="shot" hidden></label>
+      <label class="tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statement</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Finds repeating bills</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
+    </div>
+    <section><h2 class="sm muted">Or type it in</h2>
+      <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
+    ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
+}
+function smsEndpoint() { const u = import.meta.env?.VITE_SUPABASE_URL; return u ? `${u}/functions/v1/sms` : 'https://YOUR-PROJECT.supabase.co/functions/v1/sms'; }
+
+function importResultView() {
+  const r = state.importResult;
+  return `<section class="card">
+    <div class="row"><h2>Statements read</h2><button class="link" data-act="import-close">Close</button></div>
+    ${r.files.map(f => `<div class="sm">${icon('check', 14)} ${esc(f.name)}: ${esc(f.bank)} ${f.currency}, ${f.added} new${f.dupes ? `, ${f.dupes} already in` : ''} (${fmtShort(f.from)} – ${fmtShort(f.to)})</div>`).join('')}
+    ${r.errors.map(e => `<div class="sm red">${esc(e)}</div>`).join('')}
+    ${r.bills.length ? `<form data-form="bill-suggest"><h2>Repeating payments found</h2><p class="sm muted">Tick the ones you want reminders for.</p>
+      ${r.bills.map((b, i) => `<label class="sugg"><input type="checkbox" name="b${i}" ${b.pre ? 'checked' : ''}><span><b>${esc(b.name)}</b> · ${b.variable ? '~' : ''}${money(b.amount, b.currency)} ${bankTag(acct(b.account_id))}<br>
+        <small class="muted">${b.months} months · usually the ${b.day}${ord(b.day)} · next ${fmtShort(b.nextDue)}${b.variable ? ` · ${esc(fmt(b.min, b.currency, { decimals: 0 }))} to ${esc(fmt(b.max, b.currency, { decimals: 0 }))}` : ''}</small></span></label>`).join('')}
+      <button class="primary wide">Add selected bills</button></form>` : ''}
+  </section>`;
+}
+
+// ---------- Review (SMS, screenshot) ----------
+function reviewView() {
+  const r = state.review;
+  if (!r) return `${back('add', 'Add')}<p class="empty">Nothing to review.</p>`;
+  const cats = catNames();
+  return `${back('add', 'Add')}
+    <h1 class="h1b">Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? 'in your screenshot' : 'in those messages'}</h1>
+    ${r.preview ? `<div class="row gap top-al"><img class="thumb" src="${r.preview}" alt="Your screenshot"><div class="sm muted">Read on this phone. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
+    <form data-form="review">
+      <div class="card flush">
+      ${r.items.map((t, i) => `<div class="rv">
+        <label class="ck"><input type="checkbox" name="k${i}" checked aria-label="Include"></label>
+        <div class="grow"><input class="inl b" name="p${i}" value="${esc(t.payee)}" aria-label="Name"><input class="inl xs muted" type="date" name="d${i}" value="${esc(t.date)}" aria-label="Date"></div>
+        <div class="right"><span class="row gap"><span class="xs muted">${t.amount > 0 ? '+' : ''}${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
+        <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      </div>`).join('') || '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>'}
+      </div>
+      ${r.items.length ? `<label class="sm">Paid from<select name="account"><option value="">Not sure</option>${state.data.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
+      <button class="primary wide big-btn">Add ${r.items.length === 1 ? 'it' : `all ${r.items.length}`}</button>` : ''}
+    </form>
+    <p class="sm muted">Change a category to move an item, or pick "Bill, monthly" to add it to Bills.</p>`;
+}
+function catNames() {
+  const p = planFor(cycleAt().start) || lastPlan();
+  return [...new Set([...(p?.categories || DEFAULT_CATEGORIES).map(c => c.name), 'Rent & home', 'Insurance', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
+}
+
+// ---------- Settings ----------
+function prefsView() {
+  const s = settings();
+  const [a, b] = people();
+  const ri = rateInfo();
+  return `${back('home', 'Home')}<header class="top"><h1>Settings</h1></header>
+    ${store.kind === 'local' ? `<form class="card" data-form="names"><h2>Who uses this app</h2>
+      <div class="pair"><label>Your name<input name="a" value="${esc(a)}"></label><label>Partner's name<input name="b" value="${esc(b)}"></label></div>
+      <label>Using the app now as<select name="me">${[a, b].map(n => `<option ${state.me.name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <button class="primary">Save</button></form>` : `<div class="card"><h2>Signed in</h2><p>${esc(state.me.email)}</p><button data-act="signout">Sign out</button></div>`}
+    <form class="card" data-form="own"><h2>Transfers between your own accounts</h2>
+      <p class="sm muted">Your names exactly as banks print them, one per line. Money moved to these names counts as a transfer, not spending.</p>
+      <textarea name="own" rows="3" placeholder="e.g. YOUR NAME&#10;NAME YOUR">${esc((s.ownNames || []).join('\n'))}</textarea><button class="primary">Save and re-sort</button></form>
+    <div class="card"><h2>Money</h2>
+      <div class="row"><span>Show amounts in</span>${curToggle()}</div>
+      <div class="row"><span>1 MYR = ₹${rate().toFixed(2)} ${ri.manual ? '(your rate)' : '(daily)'}</span><button class="link" data-act="rate">Change</button></div>
+      <div class="row"><span>Month starts on the ${startDay()}${ord(startDay())}</span><button class="link" data-act="start-day">Change</button></div></div>
+    <div class="card"><h2>Reminders</h2><p class="sm muted">Bills show as Needs funding ${REMIND_DAYS} days before they're due and stay until someone taps Account funded.</p>
+      <div class="actions wrap">${'Notification' in window ? `<button data-act="notify">${Notification.permission === 'granted' ? 'Alerts on ✓' : 'Turn on alerts'}</button>` : ''}<button data-act="ics">Add bills to calendar</button></div></div>
+    ${store.kind === 'local' ? `<div class="card"><h2>Data on this device</h2><p class="sm muted">Saved in this browser only until the shared version is set up.</p>
+      <div class="actions wrap"><button data-act="export">Back up</button><label class="button">Restore<input type="file" accept=".json" data-act="restore" hidden></label><button class="danger" data-act="wipe">Erase all</button></div></div>` : ''}
+    <p class="xs muted">Version 1.0</p>`;
+}
+
+// ---------- dialogs ----------
+function openDialog(html, onSubmit) {
+  const dlg = document.createElement('dialog');
+  dlg.innerHTML = `<form method="dialog" class="dlg">${html}</form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.querySelector('form').addEventListener('submit', async e => {
+    const btn = e.submitter?.value;
+    if (btn === 'cancel') return;
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    dlg.close();
+    await act(() => onSubmit(btn, fd));
+  });
+  dlg.showModal();
+}
+const btns = del => `<div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button>${del ? '<button class="danger" value="delete" formnovalidate>Delete</button>' : ''}</div>`;
+const curSel = (v = 'MYR') => `<select name="currency">${['MYR', 'INR'].map(c => `<option ${v === c ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
+const acctSel = (v, label = 'Account') => `<label>${label}<select name="account_id"><option value="">None</option>${state.data.accounts.map(a => `<option value="${a.id}" ${v === a.id ? 'selected' : ''}>${esc(a.name)} (${a.currency})</option>`).join('')}</select></label>`;
+const ownerSel = v => `<select name="owner">${[...people(), 'Joint'].map(p => `<option ${v === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`;
+
+function billDialog(b = {}) {
+  openDialog(`<h2>${b.id ? 'Edit bill' : 'Add bill'}</h2>
+    <label>Name<input name="name" value="${esc(b.name)}" required placeholder="e.g. Rent"></label>
+    <div class="pair"><label>Amount<input name="amount" type="number" step="0.01" value="${esc(b.amount)}"></label><label>Currency${curSel(b.currency || disp())}</label></div>
+    <label class="inline"><input type="checkbox" name="variable" ${b.variable ? 'checked' : ''}> Amount changes each time</label>
+    <div class="pair"><label>How often<select name="frequency">${['monthly', 'yearly', 'once'].map(f => `<option ${b.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+    <label>Next due<input name="start_date" type="date" value="${esc(b.start_date || today())}" required></label></div>
+    ${acctSel(b.account_id, 'Fund from')}
+    <label>Notes<textarea name="notes">${esc(b.notes)}</textarea></label>
+    ${b.id ? `<label class="inline"><input type="checkbox" name="active" ${b.active !== false ? 'checked' : ''}> Active</label>` : ''}${btns(!!b.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('bills', b.id);
+    const row = { name: fd.name.trim(), amount: fd.amount === '' ? null : Number(fd.amount), currency: fd.currency, variable: !!fd.variable, frequency: fd.frequency, start_date: fd.start_date, account_id: fd.account_id || null, notes: fd.notes, active: b.id ? !!fd.active : true };
+    return b.id ? store.update('bills', b.id, row) : store.insert('bills', row);
+  });
+}
+
+function taskDialog(t = {}) {
+  openDialog(`<h2>${t.id ? 'Edit to-do' : 'New to-do'}</h2>
+    <label>What<input name="title" value="${esc(t.title)}" required></label>
+    <div class="pair"><label>Who<select name="assignee">${['Anyone', ...people()].map(o => `<option ${t.assignee === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+    <label>Due<input name="due_date" type="date" value="${esc(t.due_date)}"></label></div>
+    <label>Repeats<select name="repeat">${['none', 'daily', 'weekly', 'monthly'].map(r => `<option ${(t.repeat || 'none') === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+    <fieldset class="stepsf"><legend>Steps (optional, shows a progress bar)</legend>
+      ${[...(t.steps || []), { t: '' }, { t: '' }, { t: '' }].map((x, i) => `<div class="steprow"><input type="checkbox" name="sd${i}" ${x.done ? 'checked' : ''} aria-label="Step done"><input name="s${i}" value="${esc(x.t)}" placeholder="${x.t ? '' : 'Add a step'}" aria-label="Step"></div>`).join('')}
+    </fieldset>
+    <label>Notes<textarea name="notes">${esc(t.notes)}</textarea></label>${btns(!!t.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('tasks', t.id);
+    const steps = Object.keys(fd).filter(k => /^s\d+$/.test(k)).map(k => ({ t: fd[k].trim(), done: !!fd['sd' + k.slice(1)] })).filter(x => x.t);
+    const row = { title: fd.title.trim(), assignee: fd.assignee, due_date: fd.due_date || null, repeat: fd.repeat, notes: fd.notes, steps };
+    return t.id ? store.update('tasks', t.id, row) : store.insert('tasks', { ...row, done: false, created_by_name: state.me.name });
+  });
+}
+
+const kindFor = (cat, incoming) => cat === 'Transfers' ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
+
+function txDialog(t = {}) {
+  const out = t.amount === undefined ? true : t.amount < 0;
+  openDialog(`<h2>${t.id ? 'Edit' : 'Add spending'}</h2>
+    <div class="seg2"><label class="inline"><input type="radio" name="dir" value="out" ${out ? 'checked' : ''}> Money out</label><label class="inline"><input type="radio" name="dir" value="in" ${!out ? 'checked' : ''}> Money in</label></div>
+    <div class="pair"><label>Amount<input name="amount" type="number" step="0.01" value="${t.amount !== undefined ? Math.abs(t.amount) : ''}" required></label><label>Currency${curSel(t.currency || disp())}</label></div>
+    <label>Where / what<input name="payee" value="${esc(t.payee)}"></label>
+    <div class="pair"><label>Category<select name="category">${catNames().map(c => `<option ${c === (t.category || 'Groceries') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label>Date<input name="date" type="date" value="${esc(t.date || today())}" required></label></div>
+    ${acctSel(t.account_id)}
+    ${t.id && t.payee ? `<label class="inline"><input type="checkbox" name="rule"> Always file ${esc(t.payee)} under this category</label>` : ''}
+    ${t.description ? `<p class="xs muted">${esc(t.description)}</p>` : ''}${btns(!!t.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('transactions', t.id);
+    const kind = kindFor(fd.category, fd.dir === 'in');
+    const row = { amount: Math.abs(Number(fd.amount)) * (fd.dir === 'in' ? 1 : -1), currency: fd.currency, payee: fd.payee.trim(), category: fd.category, kind, date: fd.date, account_id: fd.account_id || null };
+    if (!t.id) return store.insert('transactions', { ...row, source: 'manual', by_name: state.me.name });
+    await store.update('transactions', t.id, row);
+    if (fd.rule && t.payee) {
+      const ex = state.data.payee_rules.find(r => r.payee === t.payee);
+      if (ex) await store.update('payee_rules', ex.id, { category: fd.category, kind }); else await store.insert('payee_rules', { payee: t.payee, category: fd.category, kind });
+      for (const o of state.data.transactions.filter(x => x.payee === t.payee && x.id !== t.id)) await store.update('transactions', o.id, { category: fd.category, kind });
+    }
+  });
+}
+
+function invDialog(i = {}) {
+  openDialog(`<h2>${i.id ? 'Update investment' : 'Add investment'}</h2>
+    <label>Name<input name="name" value="${esc(i.name)}" required placeholder="e.g. EPF"></label>
+    <div class="pair"><label>Type<select name="type">${INV_TYPES.map(t => `<option ${i.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Whose${ownerSel(i.owner)}</label></div>
+    <div class="pair"><label>Value today<input name="value" type="number" step="0.01" value="${esc(i.value)}" required></label><label>Currency${curSel(i.currency || disp())}</label></div>
+    <label>Notes<input name="notes" value="${esc(i.notes)}" placeholder="e.g. 4 holdings, Rakuten Trade"></label>${btns(!!i.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('investments', i.id);
+    const value = Number(fd.value);
+    const row = { name: fd.name.trim(), type: fd.type, owner: fd.owner, currency: fd.currency, notes: fd.notes, value, value_date: today() };
+    let id = i.id;
+    if (i.id) await store.update('investments', i.id, { ...row, prev_value: Number(i.value) !== value ? i.value : i.prev_value ?? null });
+    else id = (await store.insert('investments', { ...row, prev_value: null })).id;
+    await store.insert('investment_values', { investment_id: id, date: today(), value });
+  });
+}
+
+function acctDialog(a = {}) {
+  openDialog(`<h2>${a.id ? 'Edit account' : 'Add account'}</h2>
+    <label>Name<input name="name" value="${esc(a.name)}" required placeholder="e.g. Maybank joint"></label>
+    <div class="pair"><label>Bank<input name="bank" value="${esc(a.bank)}" placeholder="Maybank"></label><label>Currency${curSel(a.currency)}</label></div>
+    <div class="pair"><label>Balance<input name="balance" type="number" step="0.01" value="${esc(a.balance)}"></label><label>Whose${ownerSel(a.owner)}</label></div>${btns(!!a.id)}`,
+  async (btn, fd) => {
+    if (btn === 'delete') return store.remove('accounts', a.id);
+    const row = { name: fd.name.trim(), bank: fd.bank.trim(), currency: fd.currency, balance: fd.balance === '' ? null : Number(fd.balance), owner: fd.owner, balance_date: Number(fd.balance) !== Number(a.balance) ? today() : a.balance_date || today() };
+    return a.id ? store.update('accounts', a.id, row) : store.insert('accounts', row);
+  });
+}
+
+function planDialog() {
+  const cyc = cycleAt();
+  const ex = planFor(cyc.start);
+  const base = ex || lastPlan() || { income: '', categories: DEFAULT_CATEGORIES, currency: disp() };
+  const rows = [...base.categories, { name: '', limit: '' }, { name: '', limit: '' }];
+  openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
+    <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
+    <label>Invest each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="SIPs, PPF, Public Gold, Moomoo…"></label>
+    <p class="sm muted">Monthly limit per category. Bills count separately. Clear a name to remove it.</p>
+    ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${esc(c.limit)}" placeholder="Limit" aria-label="Limit"></div>`).join('')}
+    ${btns(false)}`,
+  async (_b, fd) => {
+    const categories = rows.map((_, i) => ({ name: (fd[`n${i}`] || '').trim(), limit: Number(fd[`l${i}`] || 0) })).filter(c => c.name);
+    const row = { cycle_start: cyc.start, income: Number(fd.income || 0), currency: fd.currency, invest_target: Number(fd.invest_target || 0), categories };
+    return ex ? store.update('budget_plans', ex.id, row) : store.insert('budget_plans', row);
+  });
+}
+
+function smsDialog() {
+  openDialog(`<h2>Paste bank SMS</h2><p class="sm muted">Copy one or more bank or e-wallet messages and paste them. Leave a blank line between messages.</p>
+    <textarea name="text" rows="7" required placeholder="Maybank: RM45.20 spent at GRABFOOD on 12/12/26…"></textarea>
+    <div class="actions"><button class="primary" value="read">Read messages</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (_b, fd) => startReview('sms', smsToItems(fd.text)));
+}
+
+// ---------- imports ----------
+const ownOpts = () => ({ ownNames: settings().ownNames || [] });
+const applyRules = t => { const r = state.data.payee_rules.find(x => x.payee === t.payee); return r ? { ...t, category: r.category, kind: r.kind } : t; };
+const billish = t => /Rent|Insurance|Subscriptions/.test(t.category);
+
+function smsToItems(text) {
+  return parseSmsBatch(text, today()).map(s => {
+    const c = applyRules(classify({ date: s.date, description: s.raw, amount: s.amount }, ownOpts()));
+    const payee = s.merchant && s.merchant !== 'Unknown' && !/^(Maybank|CIMB|ICICI)$/i.test(s.merchant) ? s.merchant : c.payee;
+    return { ...c, payee, currency: s.currency, raw: s.raw };
+  });
+}
+
+function startReview(source, items, preview) { state.review = { source, items, preview }; go('review'); }
+
+async function saveReview(fd) {
+  const r = state.review;
+  const account_id = fd.account || null;
+  let n = 0;
+  for (const [i, t] of r.items.entries()) {
+    if (!fd[`k${i}`]) continue;
+    const amount = Math.abs(Number(fd[`a${i}`] || t.amount)) * (t.amount > 0 ? 1 : -1);
+    const payee = (fd[`p${i}`] || t.payee).trim();
+    const date = fd[`d${i}`] || t.date;
+    n++;
+    if (fd[`c${i}`] === '__bill') {
+      await store.insert('bills', { name: payee, amount: Math.abs(amount), currency: t.currency, variable: false, frequency: 'monthly', start_date: addMonths(date, 1), account_id, active: true, notes: `From ${r.source}` });
+      continue;
+    }
+    const category = fd[`c${i}`] || t.category;
+    await store.insert('transactions', { date, amount, currency: t.currency, payee, category, kind: kindFor(category, amount > 0), description: t.raw || t.description || '', account_id, source: r.source, by_name: state.me.name });
+  }
+  state.review = null;
+  go('budget');
+  toast(`Added ${n}`);
+}
+
+async function processInbox() {
+  for (const m of state.data.inbox.filter(i => !i.processed)) {
+    // Keyed by inbox id so both phones processing at once can't add it twice.
+    await store.insertMany('transactions', smsToItems(m.text).map((t, i) => ({ key: `sms|${m.id}|${i}`, date: t.date, amount: t.amount, currency: t.currency, payee: t.payee, category: t.category, kind: t.kind, description: t.raw, source: 'sms', by_name: m.by_name || null, account_id: guessAccount(m.text) })));
+    await store.update('inbox', m.id, { processed: true });
+  }
+}
+const guessAccount = text => state.data.accounts.find(a => a.bank && text.toUpperCase().includes(a.bank.toUpperCase()))?.id || null;
+
+async function importStatements(files) {
+  const result = { files: [], errors: [], bills: [] };
+  const keys = new Set(state.data.transactions.map(t => t.key).filter(Boolean));
+  const fresh = [];
+  for (const f of files) {
+    try {
+      state.busy = `Reading ${f.name}…`; render();
+      const parsed = await parseFile(f);
+      if (!parsed.transactions.length) throw new Error('no transactions found');
+      let a = state.data.accounts.find(x => x.bank === parsed.bank && x.currency === parsed.currency);
+      if (!a) { a = await store.insert('accounts', { name: parsed.bank, bank: parsed.bank, currency: parsed.currency, owner: people()[0], balance: null }); state.data.accounts.push(a); }
+      let added = 0, dupes = 0;
+      const sorted = parsed.transactions.slice().sort((x, y) => x.date.localeCompare(y.date));
+      for (const raw of sorted) {
+        const key = txKey(a.id, raw);
+        if (keys.has(key)) { dupes++; continue; }
+        keys.add(key);
+        const c = applyRules(classify(raw, ownOpts()));
+        fresh.push({ key, account_id: a.id, currency: parsed.currency, date: c.date, amount: c.amount, balance: c.balance ?? null, description: c.description, payee: c.payee, category: c.category, kind: c.kind, source: 'statement' });
+        added++;
+      }
+      const last = sorted.at(-1);
+      const cur = state.data.accounts.find(x => x.id === a.id) || a;
+      if (last?.balance !== undefined && (!cur.balance_date || last.date >= cur.balance_date)) {
+        await store.update('accounts', a.id, { balance: last.balance, balance_date: last.date });
+        Object.assign(cur, { balance: last.balance, balance_date: last.date });
+      }
+      result.files.push({ name: f.name, bank: parsed.bank, currency: parsed.currency, added, dupes, from: sorted[0].date, to: last.date });
+    } catch (e) { result.errors.push(`${f.name}: ${e.message || e}`); }
+  }
+  state.busy = `Saving ${fresh.length} transactions…`; render();
+  await store.insertMany('transactions', fresh);
+  const existing = new Set(state.data.bills.map(b => b.name.toLowerCase()));
+  result.bills = detectBills([...state.data.transactions, ...fresh], today()).filter(b => !existing.has(b.name.toLowerCase())).slice(0, 25)
+    .map(b => ({ ...b, pre: b.months >= 4 && !/Shopping|Eating out|Groceries|Car & transport|Health|Travel/.test(b.category) }));
+  state.busy = null;
+  state.importResult = result;
+  await refresh();
+}
+
+async function parseFile(f) {
+  const { parseStatementLines, parseStatementRows, parseCSV } = await import('./import/banks.js');
+  const name = f.name.toLowerCase();
+  if (name.endsWith('.pdf')) {
+    const { pdfToLines } = await import('./import/pdftext.js');
+    return parseStatementLines(await pdfToLines(new Uint8Array(await f.arrayBuffer())));
+  }
+  if (name.endsWith('.csv')) return parseStatementRows(parseCSV(await f.text()));
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await f.arrayBuffer());
+  return parseStatementRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false }));
+}
+
+async function readScreenshot(file) {
+  state.busy = 'Reading screenshot on this phone…'; render();
+  try {
+    const { ocrImage, itemsFromText } = await import('./ocr.js');
+    const text = await ocrImage(file, p => { state.busy = `Reading screenshot… ${Math.round(p * 100)}%`; render(); });
+    const items = itemsFromText(text, today()).map(it => {
+      const c = applyRules(classify({ date: it.date, description: it.line, amount: it.amount }, ownOpts()));
+      return { ...c, payee: it.merchant || c.payee, currency: it.currency };
+    });
+    const seen = new Set(state.data.transactions.filter(t => t.amount < 0).map(t => `${(t.payee || '').toLowerCase()}|${Math.abs(t.amount)}`));
+    for (const it of items) it.asBill = billish(it) || seen.has(`${it.payee.toLowerCase()}|${Math.abs(it.amount)}`);
+    state.busy = null;
+    startReview('screenshot', items, URL.createObjectURL(file));
+  } catch (e) { state.busy = null; state.error = `Couldn't read that picture: ${e.message || e}`; render(); }
+}
+
+// ---------- events ----------
+app.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.tagName === 'INPUT') return;
+  const { act: a, id, bill, due } = el.dataset;
+  const me = state.me.name, now = new Date().toISOString();
+  const ev = status => act(async () => {
+    const ex = state.data.bill_events.find(x => x.bill_id === bill && x.due_date === due);
+    if (ex) await store.update('bill_events', ex.id, { status, by_name: me, at: now });
+    else await store.insert('bill_events', { bill_id: bill, due_date: due, status, by_name: me, at: now });
+  }, status === 'funded' ? 'Marked as funded' : 'Marked as paid');
+  const H = {
+    dismiss: () => { state.error = null; render(); },
+    cur: () => { saveSettings({ display: el.dataset.c }); render(); },
+    funded: () => ev('funded'), paid: () => ev('paid'),
+    'undo-event': () => act(() => store.remove('bill_events', id)),
+    'bill-new': () => billDialog(), 'bill-edit': () => billDialog(find('bills', id)),
+    ics: () => download('household-bills.ics', icsForBills(), 'text/calendar'),
+    notify: async () => { if ('Notification' in window) { await Notification.requestPermission(); await subscribePush(); } render(); notifyDueBills(); },
+    'task-yes': () => act(async () => {
+      const t = find('tasks', id);
+      if (!t.done) await store.insert('task_log', { task_id: id, title: t.title, by_name: me, at: now });
+      if (t.repeat && t.repeat !== 'none') await store.update('tasks', id, { due_date: nextTaskDue(t, today()), last_done_by: me, last_done_at: now, done: false });
+      else await store.update('tasks', id, { done: true, done_by: me, done_at: now });
+    }),
+    'task-no': () => act(async () => {
+      const t = find('tasks', id);
+      if (!t.done) return;
+      const last = state.data.task_log.filter(r => r.task_id === id).sort((a, b) => (b.at || '').localeCompare(a.at || ''))[0];
+      if (last) await store.remove('task_log', last.id);
+      await store.update('tasks', id, { done: false, done_by: null, done_at: null });
+    }),
+    'task-edit': () => taskDialog(find('tasks', id)), 'task-new': () => taskDialog(),
+    'task-filter': () => { state.taskFilter = el.dataset.f; render(); },
+    cmp: () => { state.cmp = el.dataset.m; render(); },
+    cyc: () => { state.cycleOffset += Number(el.dataset.d); render(); },
+    'start-day': () => openDialog(`<h2>When does your month start?</h2><p class="sm muted">Usually payday. The budget runs from this day to the day before it next month.</p>
+      <label>Day of month<input name="d" type="number" min="1" max="31" value="${startDay()}" required></label>${btns(false)}`,
+      async (_b, fd) => { saveSettings({ startDay: Math.min(31, Math.max(1, Number(fd.d))) }); state.cycleOffset = 0; render(); }),
+    rate: () => openDialog(`<h2>MYR to INR rate</h2><p class="sm muted">Leave empty to use the daily rate.</p>
+      <label>1 MYR = ₹<input name="r" type="number" step="0.01" value="${rateInfo().manual ? rate() : ''}" placeholder="${rate().toFixed(2)}"></label>${btns(false)}`,
+      async (_b, fd) => { setManualRate(fd.r || null); render(); }),
+    plan: () => planDialog(),
+    'tx-new': () => txDialog(), 'tx-edit': () => txDialog(find('transactions', id)),
+    sms: () => smsDialog(),
+    'inv-new': () => invDialog(), 'inv-edit': () => invDialog(find('investments', id)),
+    'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
+    'import-close': () => { state.importResult = null; render(); },
+    export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),
+    wipe: () => openDialog(`<h2>Erase everything on this device?</h2><p>This can't be undone. Back up first if unsure.</p><div class="actions"><button class="danger" value="save">Erase</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+      async () => { store.importAll(Object.fromEntries(TABLE_NAMES.map(t => [t, []]))); await refresh(); }),
+    signout: () => store.signOut(),
+  };
+  H[a]?.();
+});
+
+app.addEventListener('change', async e => {
+  const a = e.target.dataset.act;
+  const files = [...(e.target.files || [])];
+  if (!files.length || !a) return;
+  e.target.value = '';
+  if (a === 'statement') await importStatements(files);
+  else if (a === 'shot') await readScreenshot(files[0]);
+  else if (a === 'restore') { try { store.importAll(JSON.parse(await files[0].text())); await refresh(); } catch (err) { state.error = `Backup not readable: ${err.message}`; render(); } }
+});
+
+app.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('tile')) { e.preventDefault(); e.target.querySelector('input')?.click(); } });
+
+app.addEventListener('submit', e => {
+  const form = e.target, kind = form.dataset.form;
+  if (!kind) return;
+  e.preventDefault();
+  const fd = Object.fromEntries(new FormData(form));
+  const me = state.me.name;
+  if (kind === 'login') store.signIn(fd.email, fd.password).then(refresh).catch(err => { state.error = err.message; render(); });
+  else if (kind === 'task-quick') act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null }));
+  else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
+  else if (kind === 'own') {
+    const ownNames = fd.own.split('\n').map(s => s.trim()).filter(Boolean);
+    saveSettings({ ownNames });
+    act(async () => {
+      for (const t of state.data.transactions.filter(t => t.source === 'statement')) {
+        const c = applyRules(classify(t, { ownNames }));
+        if (c.kind !== t.kind || c.category !== t.category) await store.update('transactions', t.id, { kind: c.kind, category: c.category });
+      }
+    }, 'Saved');
+  } else if (kind === 'review') act(() => saveReview(fd));
+  else if (kind === 'bill-suggest') {
+    const picked = state.importResult.bills.filter((_, i) => fd[`b${i}`]);
+    state.importResult = null;
+    act(async () => {
+      for (const b of picked) await store.insert('bills', { name: b.name, amount: b.amount, currency: b.currency, variable: b.variable, frequency: 'monthly', start_date: b.nextDue, account_id: b.account_id, active: true, notes: `Found in statements (${b.months} months)` });
+      go('bills');
+    }, `${picked.length} bills added`);
+  }
+});
+
+// ---------- routing, push, start ----------
+function route() {
+  state.view = (location.hash.slice(1) || 'home').split('-')[0];
+  state.error = null;
+  render();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(notifyDueBills, 60 * 60 * 1000);
+
+async function subscribePush() {
+  const key = import.meta.env?.VITE_VAPID_PUBLIC_KEY;
+  if (!key || store.kind !== 'supabase' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await store.savePush(sub.toJSON());
+  } catch {}
+}
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('sw.js').catch(() => {});
+store.onChange(() => refresh());
+(async () => {
+  if (import.meta.env.VITE_DEMO) (await import('./demo.js')).seedDemo(store);
+  refreshRate(today()).then(changed => changed && render());
+  route();
+  await store.init();
+  refresh();
+})();
