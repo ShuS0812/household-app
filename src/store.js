@@ -125,6 +125,6 @@ export class SupabaseStore {
 export function createStore() {
   const url = import.meta.env?.VITE_SUPABASE_URL;
   const key = import.meta.env?.VITE_SUPABASE_ANON_KEY;
-  if (url && key) return new SupabaseStore(url, key);
+  if (url && key && !import.meta.env?.VITE_DEMO) return new SupabaseStore(url, key);
   return new LocalStore();
 }

@@ -497,7 +497,7 @@ function billsView() {
     <header class="top"><div><h1>Bills</h1><div class="sm muted">Red ${REMIND_DAYS} days before it's due, until someone taps Account funded</div></div>${curToggle('sm')}</header>
     ${action.length ? `<h2 class="red">Fund now · ${F(total)}</h2>${action.map(occCard).join('')}` : ''}
     <div class="row"><h2>Coming up</h2><span class="row gap"><button class="chip" data-act="bill-new">${icon('plus', 14)} Bill</button><button class="chip" data-act="ics">${icon('cal', 14)} Calendar</button></span></div>
-    <div class="card flush">${rest.map(occCard).join('') || '<p class="empty pad">No bills yet. Import a statement from Add and I will suggest them.</p>'}</div>
+    <div class="card flush">${rest.map(occCard).join('') || '<p class="empty pad">No bills yet. Add your bank statements from a computer and repeating bills are suggested here.</p>'}</div>
     <details class="allbills"><summary><h2>All bills (${state.data.bills.length})</h2></summary>
       ${state.data.bills.slice().sort((a, b) => a.name.localeCompare(b.name)).map(b => `<button class="line" data-act="bill-edit" data-id="${b.id}"><span class="grow"><span class="b5">${esc(b.name)}</span>${b.active === false ? ' <span class="pill">paused</span>' : ''}<br><small class="muted">${freqLabel(b)}${acct(b.account_id) ? ` · ${esc(acct(b.account_id).name)}` : ''}</small></span><span class="amt">${b.variable ? '~' : ''}${money(b.amount, b.currency)}</span></button>`).join('') || '<p class="empty">None yet.</p>'}
     </details>`;
@@ -666,14 +666,17 @@ function addView() {
           <li>New bank messages then land in the app and get filed on their own.</li>
         </ol></details>
     </section>
-    <div class="grid2">
-      <label class="tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app</span><input type="file" accept="image/*" data-act="shot" hidden></label>
-      <label class="tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statement</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Finds repeating bills</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
-    </div>
+    ${onPhone() ? `<label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Read on this phone, not uploaded.</span><input type="file" accept="image/*" data-act="shot" hidden></label>
+      <div class="card sm row gap">${icon('doc', 22, 'var(--brand)')}<span><b>Bank statements</b> are added from a computer: open <span class="b">${esc(appLink().replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span> in a browser, sign in, then Add. They appear here straight away.</span></div>`
+    : `<label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once. Read in this browser, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
+      <div class="card sm row gap">${icon('camera', 22, 'var(--blue)')}<span><b>Screenshots</b> are added from the app on your iPhone: Add, then Screenshot.</span></div>`}
     <section><h2 class="sm muted">Or type it in</h2>
       <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
     ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
 }
+// Phone (installed app or touch screen): screenshots. Computer browser: bank statements.
+const onPhone = () => !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(pointer: coarse) and (max-width: 900px)').matches);
+const appLink = () => location.origin + location.pathname;
 function smsEndpoint() { const u = import.meta.env?.VITE_SUPABASE_URL; return u ? `${u}/functions/v1/sms` : 'https://YOUR-PROJECT.supabase.co/functions/v1/sms'; }
 
 function importResultView() {
