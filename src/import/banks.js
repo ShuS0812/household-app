@@ -86,7 +86,63 @@ export function parseIciciPdf(lines) {
     prev = bal;
     return { date: `${m[3]}-${m[2]}-${m[1]}`, description: desc, amount, balance: bal };
   }, { titleBefore: true });
-  return { bank: 'ICICI', currency: 'INR', transactions: tx };
+  const no = (lines.join('\n').match(/Account no\.?\s*(\d{6,})/i) || [])[1];
+  return { bank: 'ICICI', currency: 'INR', transactions: tx, ...(no ? { accountNo: no.slice(-4) } : {}) };
+}
+
+/**
+ * ICICI yearly / consolidated statement (one PDF, several accounts):
+ * "Statement of transactions in Savings Account XXXXXXXX7257 in INR for the period ..."
+ * Rows: DD-MM-YYYY  MODE  PARTICULARS  DEPOSITS  WITHDRAWALS  BALANCE. Particulars can wrap above and below the row.
+ * Returns one result per account that has transactions.
+ */
+export function parseIciciMultiPdf(lines) {
+  const types = {};
+  for (const l of lines) { const m = l.match(/Savings\s*-\s*(NRE|NRO)\s*A\/c\s*X+(\d{4})/i); if (m) types[m[2]] = m[1].toUpperCase(); }
+  const signed = s => { const v = num(s); return /^\s*-/.test(s) ? -v : v; };
+  const rowRe = /^\s*(\d{2})-(\d{2})-(\d{4})\s+(.*?)\s+(-?[\d,]+\.\d{2})\s+(-?[\d,]+\.\d{2})\s*$/;
+  const modeOnly = /^\s*(MOBILE BANKING|NET BANKING|ICICI DIRECT|DEBIT CARD|BRANCH|ATM|UPI|CASH)\s*$/i;
+  const noise = /^\s*(DATE\s+MODE|Total:|Page \d+ of|SR\d{6,}\s*$|M-\d+)|Legends for|W\.e\.f\.|Never share/i;
+  const out = [];
+  let cur = null;
+  const flush = () => { if (cur && cur.rows.length) out.push(cur); };
+  for (const l of lines) {
+    const h = l.match(/Statement of transactions in\s+(?:Savings\s+)?Account\s+X+(\d{4})\s+in\s+(INR|USD)/i);
+    if (h) { flush(); cur = { last4: h[1], currency: h[2].toUpperCase(), rows: [], gap: [], prev: null }; continue; }
+    if (!cur) continue;
+    if (/Legends for transactions|W\.e\.f\./i.test(l)) { flush(); cur = null; continue; }
+    const bf = l.match(/^\s*\d{2}-\d{2}-\d{4}\s+B\/F\s+(-?[\d,]+\.\d{2})\s*$/);
+    if (bf) { cur.prev = signed(bf[1]); cur.gap = []; continue; }
+    const m = l.match(rowRe);
+    if (m) {
+      const bal = signed(m[6]);
+      const d = `${m[3]}-${m[2]}-${m[1]}`;
+      const text = m[4].replace(/^(MOBILE BANKING|NET BANKING|ICICI DIRECT|DEBIT CARD)\s*/i, '').trim();
+      if (/^B\/F$/i.test(text)) { cur.prev = bal; cur.gap = []; continue; }
+      // Lines between the last row and this one: the first part belongs to the last row (when it also had a line above), the rest to this one.
+      const g = cur.gap; cur.gap = [];
+      const last = cur.rows.at(-1);
+      let tailN = 0;
+      if (last) tailN = g.length === 1 ? (last.above.length ? 1 : 0) : Math.floor(g.length / 2);
+      if (last) last.below = g.slice(0, tailN);
+      const above = g.slice(tailN);
+      const amount = cur.prev !== null ? Math.round((bal - cur.prev) * 100) / 100 : signed(m[5]);
+      cur.prev = bal;
+      cur.rows.push({ date: d, text, above, below: [], amount, balance: bal });
+      continue;
+    }
+    if (!l.trim() || noise.test(l)) { if (noise.test(l) && cur.rows.length) { const last = cur.rows.at(-1); if (!last.below.length && cur.gap.length && last.above.length) { last.below = cur.gap; } cur.gap = []; } continue; }
+    if (modeOnly.test(l)) continue;
+    cur.gap.push(l.trim());
+  }
+  flush();
+  return out.map(a => {
+    const type = types[a.last4] || 'OD';
+    return {
+      bank: 'ICICI', currency: a.currency, accountNo: a.last4, accountName: `ICICI ${type} …${a.last4}`,
+      transactions: a.rows.filter(r => r.amount).map(r => ({ date: r.date, description: [...r.above, r.text, ...r.below].filter(Boolean).join(' | '), amount: r.amount, balance: r.balance })),
+    };
+  }).filter(a => a.transactions.length);
 }
 
 /** CIMB CSV export: Date,Transaction Details,Money In,Money Out,Balance with "MYR 1.00" values. */
@@ -116,7 +172,8 @@ export function parseIciciRows(rows) {
     if (!m) continue;
     tx.push({ date: `${m[3]}-${m[2]}-${m[1]}`, description: String(r[iRem] || '').trim(), amount: Math.round((num(r[iD]) - num(r[iW])) * 100) / 100, balance: num(r[iB]) });
   }
-  return { bank: 'ICICI', currency: 'INR', transactions: tx };
+  const no = (lines.join('\n').match(/Account no\.?\s*(\d{6,})/i) || [])[1];
+  return { bank: 'ICICI', currency: 'INR', transactions: tx, ...(no ? { accountNo: no.slice(-4) } : {}) };
 }
 
 /** Pick the right parser from the file's text. */
@@ -125,6 +182,7 @@ export function parseStatementLines(lines) {
   if (/CREDIT CARD STATEMENT/i.test(text) && /CIMB/i.test(lines.join('\n'))) return parseCimbCardPdf(lines);
   if (/Maybank/i.test(text)) return parseMaybankPdf(lines);
   if (/CIMB/i.test(text)) return parseCimbPdf(lines);
+  if (/Statement of transactions in\s+(Savings\s+)?Account\s+X+\d{4}\s+in INR/i.test(lines.join('\n'))) return parseIciciMultiPdf(lines);
   if (/ICICI|in INR for the period/i.test(lines.join('\n').slice(0, 5000))) return parseIciciPdf(lines);
   throw new Error("This PDF isn't a Maybank, CIMB or ICICI statement I can read yet.");
 }

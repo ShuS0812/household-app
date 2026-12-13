@@ -5,11 +5,12 @@ const RULES = [
   // [category, kind, regex, nice payee name]
   ['Refunds', 'income', /FEE WAIVER|REVERSAL|REFUND|CASHBACK/i, null],
   ['Transfers', 'transfer', /INSTAREM|WISE PAYMENTS|REMITTANCE CR|TRF TO FD|ACCT CLOS TRAN/i, null],
+  ['Transfers', 'transfer', /INF\/INFT\/.*\/SELF\b|CLOSURE PROCEEDS|\/SELF\s*$|RDA REMITTANCE|RDA VOSTRO|\bNIUM\b|TRANGLO|FD CLOS|OD CLOSURE|OD COMPLETE|TO FD\b|SWEEP/i, null],
   ['Credit card', 'transfer', /PYMT TO CCARD|CARD PAYMENT|CCARD/i, 'Credit card payment'],
-  ['Investments', 'invest', /MOOMOO|PUBLIC GOLD|RAKUTEN TRADE|STASHAWAY|VERSA|ASNB|\bASB\b|EBA\/MFP|MUTUAL ?FUND|SBIMF|CAMS|\bPPF\b|INDIANESIGN|ZERODHA|GROWW|TICKERTAPE|PACIFIC TRUSTEES|\bBSE\b|ICCL|INDIAN CLEARING/i, null],
-  ['Income', 'income', /SALARY|DELIVERY HERO|CREDIT INTEREST|INCENTIVE CR|DIVIDEND|INT\.PD|INTEREST/i, null],
+  ['Investments', 'invest', /EBA\/EQ TRADE|REDEMPTION POOL|MOOMOO|PUBLIC GOLD|RAKUTEN TRADE|STASHAWAY|VERSA|ASNB|\bASB\b|EBA\/MFP|MUTUAL ?FUND|SBIMF|CAMS|\bPPF\b|INDIANESIGN|ZERODHA|GROWW|TICKERTAPE|PACIFIC TRUSTEES|\bBSE\b|ICCL|INDIAN CLEARING/i, null],
+  ['Income', 'income', /DIV\d|INTDIV|FNLDIV|DIV20|SALARY|DELIVERY HERO|CREDIT INTEREST|INCENTIVE CR|DIVIDEND|INT\.PD|INTEREST/i, null],
   ['Rent & home', 'spend', /TONG TAKE LEE|RENT|SDB PROPERTIES|MALAKOFF|COWAY|WONDERBOYS|CLEANING|ECO MART|INDAH WATER|AIR SELANGOR|TNB|TENAGA/i, null],
-  ['Insurance', 'spend', /AIA|ALLIANZ|PRUDENTIAL|POLICYBAZA|\bLIC\b|LIFE INSURANCE|GREAT EASTERN|ZURICH|ETIQA|TAKAFUL/i, null],
+  ['Insurance', 'spend', /SBI LIFE|LIFE INSUR|AIA|ALLIANZ|PRUDENTIAL|POLICYBAZA|\bLIC\b|LIFE INSURANCE|GREAT EASTERN|ZURICH|ETIQA|TAKAFUL/i, null],
   ['Car & transport', 'spend', /HIRE PURCHASE|PETRONAS|SHELL|PETRON|CALTEX|BHP|PARKING|CARPARK|VALET|TOLL|TNG-EWALLET|TOUCH ?N ?GO|GRABPAY|GRAB(?!FOOD)|MRT|LRT|KTM|UBER|MGS FORD/i, null],
   ['Travel', 'spend', /MAKEMYTRIP|MAKE MY|AIRASIA|CTRIP|AGODA|BOOKING\.COM|IATA|MALAYSIA AIRLINES|INDIGO/i, null],
   ['Eating out', 'spend', /FOOD HALL|OISO|ROBERTO|FOODPANDA|GRABFOOD|ZOMATO|SWIGGY|MCDONALD|KFC|STARBUCKS|ZUS|TEALIVE|KRISPY|RESTORAN|RESTAURANT|CAFE|KOPI|BAKERY|SALAD|NAAN|IDLY|FLOUR FIRE|HAVANA|BAMBOO|DOUGHNUT|SOULED OUT|BEVERAGES/i, null],
@@ -20,10 +21,13 @@ const RULES = [
   ['Subscriptions & phone', 'spend', /TIMEDOTCOM|OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, null],
   ['Tax', 'spend', /LHDN/i, null],
   ['Transfers', 'transfer', /MMT\/IMPS/i, null],
-  ['Cash', 'spend', /ATM WITHDRAWAL|FASTCASH|CASH WITHDRAWAL|WITHDRAWAL AT MEPS/i, 'Cash withdrawal'],
+  ['Cash', 'spend', /ATM WITHDRAWAL|FASTCASH|CASH WITHDRAWAL|WITHDRAWAL AT MEPS|\bNFS\/|\bVAT\/|\bMAT\/|OTHER ATMS|^ATW\//i, 'Cash withdrawal'],
 ];
 
 const NICE = [
+  [/INF\/INFT\/.*\/SELF/i, 'Own transfer (ICICI)'], [/RDA REMITTANCE|RDA VOSTRO|\bNIUM\b|TRANGLO/i, 'Money from Malaysia'], [/:INT\.PD:/i, 'Interest'],
+  [/:INT\.COLL:/i, 'Overdraft interest'], [/:WTAX\.PD:/i, 'Tax on interest'], [/^[SC]GST\d/i, 'Bank GST'], [/PINS (PENDING|CHARGES)|AMC PINS|PENAL CHARGES/i, 'Bank charges'],
+  [/FD CLOS|CLOSURE PROCEEDS/i, 'FD closed'], [/BBPS\/VI POSTPAI/i, 'Vi mobile'], [/LIFEINSURA.*LIC|\bLIC\b/i, 'LIC'],
   [/TONG TAKE LEE|A-21-6RENT|RENT A216/i, 'Rent'], [/PUBLIC GOLD|DGAP2025/i, 'Public Gold'], [/\bTO PPF\b|\bPPF\b/i, 'PPF'],
   [/EBA\/MFP/i, 'Mutual fund SIPs (iDirect)'], [/SBI ?MUTUAL|SBIMF/i, 'SBI Mutual Fund'], [/INDIANESIGN/i, 'NACH auto-debit (eSign)'],
   [/NETFLIX/i, 'Netflix'], [/VILPOS|VODAFONE|\bUPI\/VI\//i, 'Vi mobile'], [/AIRTEL/i, 'Airtel'], [/POLICYBAZA/i, 'Policybazaar'],
@@ -42,6 +46,7 @@ export function payeeName(desc) {
   for (const [re, n] of NICE) if (re.test(up)) return n;
   if (/FPXPAY\s+([A-Z0-9 &().'-]+)/.test(up)) return clean(up.match(/FPXPAY\s+([A-Z0-9 &().'-]+)/)[1]);
   if (/^UPI\//.test(up) || /\bUPI\//.test(up)) { const p = up.replace(/\s*\|\s*/g, ' ').split('UPI/')[1].split('/'); return clean(p[0]); }
+  if (/ACH\/TP ACH/.test(up)) { const rest = up.replace(/ACH\/TP ACH\s*\|?\s*/g, '').trim(); if (rest) return clean(rest.split(/[/|]/)[0]); }
   if (/ACH\/([^/]+)/.test(up)) return clean(up.match(/ACH\/([^/]+)/)[1]);
   const parts = desc.split(/\s*\|\s*|\s{2,}/).map(s => s.replace(/\*+$/, '').trim()).filter(Boolean);
   for (const p of parts.slice(1)) if (!NOISE.test(p) && /[A-Za-z]{3}/.test(p)) return clean(p);

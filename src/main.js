@@ -1246,10 +1246,11 @@ async function importStatements(files) {
   for (const f of files) {
     try {
       state.busy = `Reading ${f.name}…`; render();
-      const parsed = await parseFile(f);
-      if (!parsed.transactions.length) throw new Error('no transactions found');
-      let a = state.data.accounts.find(x => x.bank === parsed.bank && x.currency === parsed.currency);
-      if (!a) { a = await store.insert('accounts', { name: parsed.bank, bank: parsed.bank, currency: parsed.currency, owner: people()[0], balance: null }); state.data.accounts.push(a); }
+      const got = await parseFile(f);
+      const parts = Array.isArray(got) ? got : [got];
+      if (!parts.some(p => p.transactions.length)) throw new Error('no transactions found');
+      for (const parsed of parts) {
+      let a = await accountFor(parsed);
       let added = 0, dupes = 0;
       const sorted = parsed.transactions.slice().sort((x, y) => x.date.localeCompare(y.date));
       for (const raw of sorted) {
@@ -1266,7 +1267,8 @@ async function importStatements(files) {
         await store.update('accounts', a.id, { balance: last.balance, balance_date: last.date });
         Object.assign(cur, { balance: last.balance, balance_date: last.date });
       }
-      result.files.push({ name: f.name, bank: parsed.bank, currency: parsed.currency, added, dupes, from: sorted[0].date, to: last.date });
+      result.files.push({ name: parts.length > 1 ? `${f.name} · ${a.name}` : f.name, bank: parsed.bank, currency: parsed.currency, added, dupes, from: sorted[0].date, to: last.date });
+      }
     } catch (e) { result.errors.push(`${f.name}: ${e.message || e}`); }
   }
   state.busy = `Saving ${fresh.length} transactions…`; render();
@@ -1277,6 +1279,36 @@ async function importStatements(files) {
   state.busy = null;
   state.importResult = result;
   await refresh();
+}
+
+// Which of your accounts a statement belongs to. Statements that name the account number (…1234) get their own account;
+// an older account imported without a number is claimed by the statement whose payees look like its own.
+async function accountFor(parsed) {
+  const same = state.data.accounts.filter(x => x.bank === parsed.bank && x.currency === parsed.currency);
+  if (!parsed.accountNo) {
+    const a = same[0];
+    if (a) return a;
+  } else {
+    const tag = `…${parsed.accountNo}`;
+    const byNo = same.find(x => (x.name || '').includes(tag));
+    if (byNo) return byNo;
+    const payees = new Set(parsed.transactions.map(t => applyRules(classify(t, ownOpts())).payee).filter(p => p && !/^Own transfer/.test(p)));
+    let best = null, score = 0;
+    for (const x of same.filter(x => !/…\d{4}/.test(x.name || ''))) {
+      const mine = new Set(state.data.transactions.filter(t => t.account_id === x.id).map(t => t.payee));
+      const n = [...payees].filter(p => mine.has(p)).length;
+      if (n > score) { best = x; score = n; }
+    }
+    if (best && score >= 3) {
+      const name = parsed.accountName || `${best.name} ${tag}`;
+      await store.update('accounts', best.id, { name });
+      best.name = name;
+      return best;
+    }
+  }
+  const a = await store.insert('accounts', { name: parsed.accountName || parsed.bank, bank: parsed.bank, currency: parsed.currency, owner: people()[0], balance: null });
+  state.data.accounts.push(a);
+  return a;
 }
 
 async function parseFile(f) {

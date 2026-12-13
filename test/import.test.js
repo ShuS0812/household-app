@@ -88,3 +88,35 @@ test('CIMB credit card statement: transaction dates, CR refunds, payments left o
   assert.notEqual(r.transactions[2].uid, r.transactions[3].uid);
   assert.equal(classify(r.transactions[0], {}).payee, 'Grab');
 });
+
+test('ICICI yearly statement: several accounts, wrapped particulars, B/F opening balance', async () => {
+  const { parseStatementLines } = await import('../src/import/banks.js');
+  const lines = [
+    'Savings - NRO A/c XXXXXXXX1111        100.00   Registered',
+    '        Statement of transactions in  Savings  Account XXXXXXXX1111 in INR for the period April 01, 2025 - March 31, 2026',
+    '         DATE      MODE           PARTICULARS                         DEPOSITS      WITHDRAWALS            BALANCE',
+    '        01-04-2025                B/F                                                                    1,000.00',
+    '        01-04-2025                BIL/ONL/0001/Vodafone/VILTD                                 100.00       900.00',
+    '                                  ACH/TP ACH',
+    '        02-04-2025                                                                             200.00       700.00',
+    '                                  INDIANESIGN/ICIC70122/176',
+    '                                  MMT/IMPS/5118/RDA remittance /NIUM PTY L/Yes',
+    '                   MOBILE BANKING',
+    '        28-04-2025                                                          5,000.00                      5,700.00',
+    '                                  Bank Ltd',
+    '        29-04-2025 NET BANKING    INF/INFT/000064625050/Self                                 5,000.00       700.00',
+    '        Statement of transactions in Account XXXXXXXX2222 in INR for the period April 01, 2025 - March 31, 2026',
+    '        01-04-2025                B/F                                                                   -2,000.00',
+    '        07-04-2025 NET BANKING    INF/INFT/000064625256/Self                  2,000.00                        0.00',
+  ];
+  const r = parseStatementLines(lines);
+  assert.equal(r.length, 2);
+  assert.equal(r[0].accountName, 'ICICI NRO …1111');
+  assert.deepEqual(r[0].transactions.map(t => t.amount), [-100, -200, 5000, -5000]);
+  assert.match(r[0].transactions[1].description, /ACH\/TP ACH \| INDIANESIGN/);
+  assert.match(r[0].transactions[2].description, /NIUM.*\| Bank Ltd/);
+  assert.equal(classify(r[0].transactions[2]).kind, 'transfer');
+  assert.equal(classify(r[0].transactions[3]).kind, 'transfer');
+  assert.equal(r[1].accountName, 'ICICI OD …2222');
+  assert.equal(r[1].transactions[0].amount, 2000);
+});
