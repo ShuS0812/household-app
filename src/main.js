@@ -67,6 +67,18 @@ const lastPlan = () => [...state.data.budget_plans].sort((a, b) => b.cycle_start
 const spends = () => state.data.transactions.filter(t => t.kind === 'spend' && t.amount < 0);
 const occurrences = opts => billOccurrences(state.data.bills, state.data.bill_events, today(), opts);
 
+// Bills marked Paid in the app before the bank statement that shows the payment has been imported.
+// They count as spending until a matching transaction (same name, or same amount within 10 days) arrives.
+function paidWithoutTx(from, to) {
+  const days = Math.round((D(to) - D(from)) / 86400000) + 1;
+  return billOccurrences(state.data.bills, state.data.bill_events, from, { aheadDays: days, lookbackDays: 0 })
+    .filter(o => o.state === 'paid' && o.due_date >= from && o.due_date <= to && o.bill.amount)
+    .filter(o => !state.data.transactions.some(t => t.amount < 0 && Math.abs(daysBetweenISO(t.date, o.due_date)) <= 10 &&
+      ((t.payee || '').toLowerCase() === o.bill.name.toLowerCase() || (t.currency === o.bill.currency && Math.abs(Math.abs(t.amount) - o.bill.amount) <= Math.max(1, o.bill.amount * 0.01)))))
+    .map(o => ({ name: o.bill.name, due: o.due_date, v: inDisp(o.bill.amount, o.bill.currency) }));
+}
+const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
+
 function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
   const spentBy = {};
@@ -78,7 +90,8 @@ function cycleSummary(cyc) {
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) invested -= v;
   }
-  // Bills still to pay this cycle. Paid ones already appear as spending.
+  for (const p of paidWithoutTx(cyc.start, cyc.end)) { spentBy.Bills = (spentBy.Bills || 0) + p.v; spent += p.v; }
+  // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
   const occ = billOccurrences(state.data.bills, state.data.bill_events, cyc.start, { aheadDays: 40, lookbackDays: 0 }).filter(o => o.due_date <= cyc.end);
   const billsDue = occ.filter(o => o.state !== 'paid' && o.state !== 'skipped').reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
   const billsAll = occ.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
@@ -336,6 +349,7 @@ function totals(from, to) {
       if (isBill) r.bills -= v; else { r.spent -= v; const c = t.category || 'Other'; r.byCat[c] = (r.byCat[c] || 0) - v; }
     }
   }
+  for (const p of paidWithoutTx(from, to)) r.bills += p.v;
   r.out = r.spent + r.bills;
   r.saved = r.income - r.out - r.invested;
   r.rate = r.income > 0 ? (r.saved + r.invested) / r.income : null;
