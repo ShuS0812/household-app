@@ -775,33 +775,56 @@ function shopTab() {
     <button class="chip" data-act="shop-new">${icon('plus', 14)} New list</button>`;
 }
 
+// Everything ticked off, as {day, by, type}: tasks done, habit goals met, shopping bought.
+function wins(fromDay) {
+  const out = [];
+  for (const r of state.data.task_log) {
+    const t = find('tasks', r.task_id);
+    if (t && kindOf(t) !== 'task') continue;
+    const d = (r.at || '').slice(0, 10);
+    if (d >= fromDay) out.push({ day: d, by: r.by_name, type: 'task' });
+  }
+  for (const h of habits()) {
+    const target = Number(h.target) || 1, byDay = {};
+    for (const r of state.data.task_log) if (r.task_id === h.id && logDay(r) >= fromDay) byDay[logDay(r)] = (byDay[logDay(r)] || 0) + Number(r.amount ?? 1);
+    for (const [d, v] of Object.entries(byDay)) if (v >= target) out.push({ day: d, by: h.assignee && h.assignee !== 'Anyone' ? h.assignee : null, type: 'habit' });
+  }
+  for (const l of shopLists()) for (const x of l.steps || []) if (x.done && x.at && x.at.slice(0, 10) >= fromDay) out.push({ day: x.at.slice(0, 10), by: x.by, type: 'shop' });
+  return out;
+}
 function todoProgress() {
-  const log = state.data.task_log.filter(r => { const t = find('tasks', r.task_id); return !t || kindOf(t) === 'task'; });
   const t0 = today(), wk = weekStart(t0), wkEnd = addDays(wk, 6);
-  const day = r => (r.at || '').slice(0, 10);
-  const doneToday = log.filter(r => day(r) === t0).length;
-  const openToday = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= t0).length;
-  const doneWeek = log.filter(r => day(r) >= wk && day(r) <= t0);
-  const openWeek = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length;
-  const pToday = doneToday + openToday ? doneToday / (doneToday + openToday) : 1;
-  const pWeek = doneWeek.length + openWeek ? doneWeek.length / (doneWeek.length + openWeek) : 1;
+  const all = wins(addDays(wk, -7 * 7 - 60));
+  const today_ = all.filter(w => w.day === t0), week = all.filter(w => w.day >= wk && w.day <= t0);
+  const hs = habits();
+  const habitLeftToday = hs.filter(h => habitTotal(h, t0) < (Number(h.target) || 1)).length;
+  let habitLeftWeek = 0;
+  for (let d = t0; d <= wkEnd; d = addDays(d, 1)) habitLeftWeek += hs.filter(h => habitTotal(h, d) < (Number(h.target) || 1)).length;
+  const openToday = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= t0).length + habitLeftToday;
+  const openWeek = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length + habitLeftWeek;
+  const nT = today_.filter(w => w.type !== 'shop').length, nW = week.filter(w => w.type !== 'shop').length;
+  const pToday = nT + openToday ? nT / (nT + openToday) : 1;
+  const pWeek = nW + openWeek ? nW / (nW + openWeek) : 1;
   const ppl = people();
   const weeks = [];
   for (let i = 7; i >= 0; i--) {
     const a = addDays(wk, -7 * i), b = addDays(a, 6);
-    const rows = log.filter(r => day(r) >= a && day(r) <= b);
-    weeks.push({ label: `${D(a).getDate()}/${D(a).getMonth() + 1}`, n: rows.length, by: ppl.map(p => rows.filter(r => r.by_name === p).length) });
+    const rows = all.filter(w => w.day >= a && w.day <= b);
+    weeks.push({ label: `${D(a).getDate()}/${D(a).getMonth() + 1}`, n: rows.length, by: [...ppl.map(p => rows.filter(r => r.by === p).length), rows.filter(r => !ppl.includes(r.by)).length] });
   }
   const max = Math.max(1, ...weeks.map(w => w.n));
-  let streak = 0; const days = new Set(log.map(day));
+  let streak = 0; const days = new Set(all.map(w => w.day));
   for (let d = days.has(t0) ? t0 : addDays(t0, -1); days.has(d); d = addDays(d, -1)) streak++;
   const overdue = plainTasks().filter(t => !t.done && t.due_date && t.due_date < t0).length;
+  const count = (list, type) => list.filter(w => w.type === type).length;
   const ring = (p, label, sub) => `<div class="ringw"><svg viewBox="0 0 36 36" class="ring" role="img" aria-label="${label} ${Math.round(p * 100)}%"><circle cx="18" cy="18" r="15.5" class="trk"/><circle cx="18" cy="18" r="15.5" class="val" stroke-dasharray="${(p * 97.4).toFixed(1)} 97.4"/><text x="18" y="21.5">${Math.round(p * 100)}%</text></svg><div><b>${label}</b><br><small class="muted">${sub}</small></div></div>`;
+  const colors = [...ppl.map(personColor), 'var(--grey)'];
   return `<section class="card prog">
-    <div class="rings">${ring(pToday, 'Today', `${doneToday} done · ${openToday} left`)}${ring(pWeek, 'This week', `${doneWeek.length} done · ${openWeek} left`)}</div>
-    <div class="row sm"><span>${streak ? `🔥 ${streak}-day streak` : 'Tick one off to start a streak'}</span>${overdue ? `<span class="red b">${overdue} overdue</span>` : '<span class="green b">Nothing overdue</span>'}</div>
-    <div class="wk">${weeks.map((w, i) => `<div class="colw"><span class="xs">${w.n || ''}</span><span class="wkbar" style="height:${Math.max(2, (w.n / max) * 64)}px">${w.by.map((n, k) => n ? `<i style="flex:${n};background:${personColor(ppl[k])}"></i>` : '').join('')}</span><span class="xs muted wkl">${i === 7 ? 'Now' : w.label}</span></div>`).join('')}</div>
-    <div class="legend">${ppl.map((p, k) => `<span><i style="background:${personColor(p)}"></i>${esc(p)} ${doneWeek.filter(r => r.by_name === p).length} this week</span>`).join('')}<span>Done per week, last 8 weeks</span></div>
+    <div class="rings">${ring(pToday, 'Today', `${nT} done · ${openToday} left`)}${ring(pWeek, 'This week', `${nW} done · ${openWeek} left`)}</div>
+    <div class="sm muted">This week: ${count(week, 'task')} task${count(week, 'task') === 1 ? '' : 's'} done · ${count(week, 'habit')} habit goal${count(week, 'habit') === 1 ? '' : 's'} met · ${count(week, 'shop')} item${count(week, 'shop') === 1 ? '' : 's'} bought</div>
+    <div class="row sm"><span>${streak ? `🔥 ${streak}-day streak` : 'Tick one off to start a streak'}</span>${overdue ? `<span class="red b">${overdue} task${overdue > 1 ? 's' : ''} overdue</span>` : '<span class="green b">Nothing overdue</span>'}</div>
+    <div class="wk">${weeks.map((w, i) => `<div class="colw"><span class="xs">${w.n || ''}</span><span class="wkbar" style="height:${Math.max(2, (w.n / max) * 64)}px">${w.by.map((n, k) => n ? `<i style="flex:${n};background:${colors[k]}"></i>` : '').join('')}</span><span class="xs muted wkl">${i === 7 ? 'Now' : w.label}</span></div>`).join('')}</div>
+    <div class="legend">${ppl.map(p => `<span><i style="background:${personColor(p)}"></i>${esc(p)} ${week.filter(r => r.by === p).length} this week</span>`).join('')}<span>Everything ticked off per week (tasks, habit goals, shopping), last 8 weeks</span></div>
   </section>`;
 }
 function todosView() {
@@ -809,8 +832,8 @@ function todosView() {
   const [a, b] = people();
   const tab = state.todoTab || 'tasks';
   const tabs = `<div class="seg big3">${[['tasks', 'Tasks'], ['habits', 'Habits'], ['shop', 'Shopping']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="todo-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
-  if (tab === 'habits') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${habits().filter(h => habitTotal(h, today()) >= (Number(h.target) || 1)).length}/${habits().length} goals met today</span></header>${tabs}${habitsTab()}`;
-  if (tab === 'shop') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${shopLists().reduce((n, l) => n + (l.steps || []).filter(x => !x.done).length, 0)} to buy</span></header>${tabs}${shopTab()}`;
+  if (tab === 'habits') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${habits().filter(h => habitTotal(h, today()) >= (Number(h.target) || 1)).length}/${habits().length} goals met today</span></header>${todoProgress()}${tabs}${habitsTab()}`;
+  if (tab === 'shop') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${shopLists().reduce((n, l) => n + (l.steps || []).filter(x => !x.done).length, 0)} to buy</span></header>${todoProgress()}${tabs}${shopTab()}`;
   const tasks = plainTasks().filter(t => f === 'all' || (f === 'chores' ? t.repeat && t.repeat !== 'none' : t.assignee === f));
   const open = plainTasks().filter(t => !t.done).length;
   const doneToday = plainTasks().filter(t => (t.done_at || t.last_done_at || '').slice(0, 10) === today()).length;
@@ -823,7 +846,7 @@ function todosView() {
     ['Done', tasks.filter(t => t.done).sort((x, y) => (y.done_at || '').localeCompare(x.done_at || '')).slice(0, 10)],
   ];
   return `<header class="top"><h1>To-dos</h1><span class="sm muted">${open} open · ${doneToday} done today</span></header>
-    ${tabs}${todoProgress()}
+    ${todoProgress()}${tabs}
     <form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do, e.g. Book health screening" required autocomplete="off"></label><button class="primary">Add</button></form>
     <div class="seg">${[['all', 'Everyone'], [a, a], [b, b], ['chores', 'Chores']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="task-filter" data-f="${esc(k)}">${esc(l)}</button>`).join('')}</div>
     ${groups.filter(g => g[1].length).map(([title, list]) => `<h2 class="sm muted">${title}</h2>${list.map(taskItem).join('')}`).join('') || '<p class="empty">Nothing here yet.</p>'}
@@ -1324,8 +1347,8 @@ app.addEventListener('click', e => {
     'habit-add': () => act(() => habitSet(find('tasks', id), Number(el.dataset.n), { add: true })),
     'shop-new': () => shopDialog(), 'shop-edit': () => shopDialog(find('tasks', id)),
     'shop-clear': () => act(async () => { const l = find('tasks', id); await store.update('tasks', id, { steps: (l.steps || []).filter(x => !x.done) }); }),
-    'item-yes': () => act(() => setItem(id, Number(el.dataset.i), { done: true, by: me })),
-    'item-no': () => act(() => setItem(id, Number(el.dataset.i), { done: false, by: null })),
+    'item-yes': () => act(() => setItem(id, Number(el.dataset.i), { done: true, by: me, at: new Date().toISOString() })),
+    'item-no': () => act(() => setItem(id, Number(el.dataset.i), { done: false, by: null, at: null })),
     cmp: () => { state.cmp = el.dataset.m; render(); },
     cyc: () => { state.cycleOffset += Number(el.dataset.d); render(); },
     'start-day': () => openDialog(`<h2>When does your month start?</h2><p class="sm muted">Usually payday. The budget runs from this day to the day before it next month.</p>

@@ -44,7 +44,7 @@ export function seedDemo(store) {
     { id: id(), title: 'Pay maid agency deposit', assignee: 'Shu', repeat: 'none', done: true, done_by: 'Shu', done_at: new Date().toISOString() },
     { id: id(), kind: 'habit', title: 'Walking', target: 8000, unit: 'steps', assignee: 'Shu', repeat: 'daily', done: false },
     { id: id(), kind: 'habit', title: 'Running', target: 3, unit: 'km', assignee: 'Partner', repeat: 'daily', done: false },
-    { id: id(), kind: 'shop', title: 'Kids', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Diapers size 3', done: false }, { t: 'Wet wipes', done: true, by: 'Partner' }, { t: 'Milk powder', done: false }, { t: 'Swimming float', done: false }] },
+    { id: id(), kind: 'shop', title: 'Kids', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Diapers size 3', done: false }, { t: 'Wet wipes', done: true, by: 'Partner', at: new Date().toISOString() }, { t: 'Milk powder', done: false }, { t: 'Swimming float', done: false }] },
     { id: id(), kind: 'shop', title: 'Groceries', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Rice 5kg', done: false }, { t: 'Eggs', done: false }] },
   ];
 
