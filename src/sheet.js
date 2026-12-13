@@ -23,7 +23,7 @@ const nOrNull = v => (v === null || v === undefined || v === '' || Number.isNaN(
  * Reading stops at the sheet's "Total" row (or the first gap in rows); rows marked Withdrawn are left out.
  */
 // Indian platforms and products: always India, even when the sheet also shows an MYR amount.
-const INDIA_RX = /\b(icici|groww|nro|npnro|nre|ppf|provident|ankush|dhfl|fundsindia|smallcase|zerodha|hdfc|sbi|lic|india)\b/i;
+const INDIA_RX = /\b(icici|groww|nro|npnro|nre|ppf|provident|ankush|dher|dh equity|dhfl|fundsindia|smallcase|zerodha|hdfc|sbi|lic|india)\b/i;
 /** Where the money is from: India or Malaysia. Indian platforms -> India; else an MYR amount -> Malaysia; else India. */
 export function countryOf({ type = '', platform = '', myr = null } = {}) {
   const t = `${type} ${platform}`;

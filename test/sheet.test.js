@@ -67,5 +67,6 @@ test('India or Malaysia: Indian platforms are India, else an MYR amount means Ma
   assert.equal(countryOf({ type: 'India Shares', platform: 'GROWW', myr: 145 }), 'India');
   assert.equal(countryOf({ type: 'Gold', platform: 'Physical', myr: 1196 }), 'Malaysia');
   assert.equal(countryOf({ type: 'Malaysia MF', platform: 'Stashaway', myr: 5000 }), 'Malaysia');
+  assert.equal(countryOf({ type: 'DH Equity', platform: 'DHER', myr: 120540 }), 'India');
   assert.equal(countryOf({ type: 'Fixed Deposit', platform: 'Fixed', myr: null }), 'India');
 });
