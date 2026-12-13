@@ -301,3 +301,18 @@ table.mom { border-collapse: collapse; width: 100%; font-size: 13px; font-varian
 .shop .quick { margin: 4px 0 0; }
 details.card summary { cursor: pointer; }
 details.card code { word-break: break-all; font-size: 12px; }
+/* Invest: totals and "where it is" bars */
+.invstats { display: flex; gap: 22px; margin: 8px 0 4px; }
+.invstats span { display: flex; flex-direction: column; }
+.invstats b { font-size: 16px; }
+.hbars { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.hb summary { display: grid; grid-template-columns: minmax(92px, 32%) 1fr auto; align-items: center; gap: 10px; padding: 8px 0; cursor: pointer; list-style: none; }
+.hb summary::-webkit-details-marker { display: none; }
+.hbl { font-size: 13px; font-weight: 600; line-height: 1.2; }
+.hbt { height: 14px; display: block; }
+.hbt i { display: block; height: 100%; background: var(--brand); border-radius: 0 4px 4px 0; }
+.hb[open] .hbt i, .hb summary:hover .hbt i { background: var(--brand-dark); }
+.hbv { display: flex; flex-direction: column; align-items: flex-end; min-width: 74px; font-size: 13px; }
+.hbv small { font-size: 11px; white-space: nowrap; }
+.hbd { border-left: 2px solid var(--line); margin: 0 0 8px 4px; }
+.hbd .line2 { padding: 8px 10px; min-height: 0; }

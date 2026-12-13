@@ -5,7 +5,7 @@ import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills } from './import/categorize.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
-import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill } from './sheet.js';
+import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner } from './sheet.js';
 
 const store = createStore();
 const app = document.getElementById('app');
@@ -668,36 +668,62 @@ function suggestionDialog(sg, total) {
   });
 }
 
+// Indian-style short amounts for chart labels: ₹1.81 Cr, ₹45.5 L; RM 12.3k.
+function shortAmt(v, cur = disp()) {
+  const a = Math.abs(v), sgn = v < 0 ? '-' : '';
+  if (cur === 'INR') return a >= 1e7 ? `${sgn}₹${(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${sgn}₹${(a / 1e5).toFixed(1)} L` : `${sgn}₹${Math.round(a).toLocaleString('en-IN')}`;
+  return a >= 1e6 ? `${sgn}RM ${(a / 1e6).toFixed(2)}M` : a >= 1e3 ? `${sgn}RM ${(a / 1e3).toFixed(1)}k` : `${sgn}RM ${Math.round(a)}`;
+}
 function investView() {
-  const inv = investTotals();
+  const all = state.data.investments;
+  const main = mainOwner(all.filter(i => i.sheet_key));
+  const isMain = i => !i.sheet_key ? true : (i.owner ?? '') === main;
+  const mine = all.filter(isMain), family = all.filter(i => !isMain(i));
+  const val = i => inDisp(i.value, i.currency);
+  const total = mine.reduce((s, i) => s + val(i), 0);
+  const totalInr = mine.reduce((s, i) => s + convert(i.value, i.currency, 'INR'), 0);
+  // Same as the sheet: money put in = the INR column (ESOPs count as 0), gain = total value minus that.
+  const cost = mine.reduce((s, i) => s + inDisp(i.invested || 0, i.currency), 0);
+  const gain = total - cost, gainPct = cost ? gain / cost : null;
+  // Value over time (your total), from the values saved at each refresh.
   const hist = {};
-  for (const v of state.data.investment_values) { const i = find('investments', v.investment_id); if (!i) continue; const m = v.date.slice(0, 7); (hist[m] = hist[m] || {})[i.id] = inDisp(v.value, i.currency); }
-  const last = {};
-  const series = Object.keys(hist).sort().slice(-12).map(m => { Object.assign(last, hist[m]); return Object.values(last).reduce((a, b) => a + b, 0); });
-  const byType = {};
-  for (const i of state.data.investments) byType[i.type || 'Other'] = (byType[i.type || 'Other'] || 0) + inDisp(i.value, i.currency);
+  for (const v of state.data.investment_values) { const i = find('investments', v.investment_id); if (!i || !isMain(i)) continue; const m = v.date.slice(0, 10); (hist[m] = hist[m] || {})[i.id] = inDisp(v.value, i.currency); }
+  const lastV = {};
+  const series = Object.keys(hist).sort().slice(-24).map(m => { Object.assign(lastV, hist[m]); return Object.values(lastV).reduce((a, b) => a + b, 0); });
+  // Group by Type (the sheet's Type column); platforms inside.
+  const groups = {};
+  for (const i of mine) { const k = i.name || i.type || 'Other'; (groups[k] = groups[k] || []).push(i); }
+  const rows = Object.entries(groups).map(([k, list]) => {
+    const v = list.reduce((s, i) => s + val(i), 0);
+    const wc = list.filter(i => Number(i.invested) > 0); // gain % only where the sheet says what was put in
+    const c = wc.reduce((s, i) => s + inDisp(i.invested, i.currency), 0), cv = wc.reduce((s, i) => s + val(i), 0);
+    return { k, list: list.sort((a, b) => val(b) - val(a)), v, g: c ? (cv - c) / c : null };
+  }).sort((a, b) => b.v - a.v);
+  const max = Math.max(1, ...rows.map(r => r.v));
+  const pctTxt = p => p === null ? '' : `${p >= 0 ? '+' : ''}${Math.round(p * 100)}%`;
   const sum = cycleSummary(thisCycle());
+  const fam = {};
+  for (const i of family) (fam[i.owner || 'Other'] = fam[i.owner || 'Other'] || []).push(i);
   return `
     <section class="darkhead">
-      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}${sheetLinked() ? `<button class="ghost" data-act="sheet-sync" aria-label="Refresh from Google Sheet" title="Refresh from Google Sheet" ${state.sheetBusy ? 'disabled' : ''}>${state.sheetBusy ? '…' : '↻'}</button>` : ''}<button class="ghost" data-act="inv-new">${icon('plus', 16)} Add</button></div></div>
-      <div class="sm dim">Household total · both of you</div>
-      <div class="huge">${F(inv.total, { decimals: 0 })}</div>
-      <div class="sm"><span class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</span> <span class="dim">since last values</span></div>
-      ${series.length > 1 ? spark(series) : '<p class="sm dim">Update values each month and the trend line appears here.</p>'}
-      <div class="xs dim">${sheetLinked() ? (sheetConf().at ? `From your Google Sheet · read ${esc(new Date(sheetConf().at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'Tap Refresh to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
+      <div class="row"><h1>Investments</h1><div class="row gap">${curToggle('sm dark')}${sheetLinked() ? `<button class="ghost" data-act="sheet-sync" aria-label="Refresh from Google Sheet" title="Refresh from Google Sheet" ${state.sheetBusy ? 'disabled' : ''}>${state.sheetBusy ? '…' : '↻'}</button>` : ''}<button class="ghost" data-act="inv-new" aria-label="Add investment">${icon('plus', 16)}</button></div></div>
+      <div class="sm dim">Total value${main ? ` · ${esc(main)}` : ''}</div>
+      <div class="huge">${F(total, { decimals: 0 })}</div>
+      ${disp() !== 'INR' ? `<div class="sm dim">${esc(fmt(totalInr, 'INR', { decimals: 0 }))}</div>` : ''}
+      ${cost ? `<div class="invstats"><span><small class="dim">Put in</small><b>${esc(shortAmt(cost))}</b></span><span><small class="dim">Gain</small><b class="${gain >= 0 ? 'mint' : 'salmon'}">${esc(shortAmt(gain))} (${pctTxt(gainPct)})</b></span></div>` : ''}
+      ${series.length > 1 ? spark(series) : ''}
+      <div class="xs dim">${sheetLinked() ? (sheetConf().at ? `From your Google Sheet · read ${esc(new Date(sheetConf().at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}${series.length < 2 ? ' · the trend line starts after the next refresh' : ''}` : 'Tap ↻ to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
     </section>
-    ${Object.keys(byType).length ? `<section><h2 class="sm muted">Mix</h2>
-      <div class="stack tall">${Object.entries(byType).map(([k, v]) => `<i style="width:${pct(v, inv.total)}%;background:${invColor(k)}"></i>`).join('')}</div>
-      <div class="legend">${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span><i style="background:${invColor(k)}"></i>${esc(k)} ${Math.round((v / (inv.total || 1)) * 100)}%</span>`).join('')}</div></section>` : ''}
-    <div class="card flush">${state.data.investments.slice().sort((a, b) => inDisp(b.value, b.currency) - inDisp(a.value, a.currency)).map(i => {
-      const ch = i.prev_value !== null && i.prev_value !== undefined ? i.value - i.prev_value : null;
-      return `<button class="line2 full" data-act="inv-edit" data-id="${i.id}">
-        <span class="av" style="background:${personColor(i.owner)}">${esc(!i.owner ? '•' : i.owner === 'Joint' ? 'J' : initial(i.owner))}</span>
-        <span class="grow"><b>${esc(i.name)}</b><br><small class="muted">${esc(i.type || '')}${i.notes ? ` · ${esc(i.notes)}` : ''}${i.value_date ? ` · ${fmtShort(i.value_date)}` : ''}</small></span>
-        <span class="right"><b>${money(i.value, i.currency)}</b>${ch ? `<br><small class="${ch >= 0 ? 'green' : 'red'} b">${esc(fmt(convert(ch, i.currency, disp()), disp(), { sign: true, decimals: 0 }))}</small>` : ''}</span></button>`;
-    }).join('') || `<p class="empty pad">Add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold. Tap one to update its value whenever you get a statement.</p>`}</div>
-    <div class="card row sm"><span>Invested this month <b>${F(sum.invested, { decimals: 0 })}</b>${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })} plan` : ''}</span><a href="#budget" class="b">Plan</a></div>
-    <p class="sm muted">Money sent to Moomoo, Public Gold, PPF, SIPs and similar is counted here automatically from your statements.</p>`;
+    ${rows.length ? `<section class="card"><h2>Where it is</h2><p class="xs muted">By type · bar = value · % = gain on money put in</p>
+      <div class="hbars" role="list">${rows.map(r => `<details class="hb" role="listitem"><summary>
+        <span class="hbl">${esc(r.k)}</span>
+        <span class="hbt"><i style="width:${Math.max(1.5, (r.v / max) * 100).toFixed(1)}%" title="${esc(r.k)}: ${esc(fmt(r.v, disp(), { decimals: 0 }))}"></i></span>
+        <span class="hbv"><b>${esc(shortAmt(r.v))}</b><small class="muted">${Math.round((r.v / (total || 1)) * 100)}%${r.g !== null ? ` · <span class="${r.g >= 0 ? 'green' : 'red'}">${pctTxt(r.g)}</span>` : ''}</small></span></summary>
+        <div class="hbd">${r.list.map(i => `<button class="line2 full" data-act="inv-edit" data-id="${i.id}"><span class="grow"><b>${esc(i.notes || i.name)}</b>${Number(i.invested) > 0 ? `<br><small class="muted">put in ${esc(shortAmt(inDisp(i.invested, i.currency)))} · <span class="${val(i) >= inDisp(i.invested, i.currency) ? 'green' : 'red'}">${pctTxt((i.value - i.invested) / i.invested)}</span></small>` : ''}</span><span class="right"><b>${money(i.value, i.currency)}</b></span></button>`).join('')}</div>
+      </details>`).join('')}</div></section>` : `<p class="empty pad">Link your Google Sheet in Settings, or add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold by hand.</p>`}
+    ${Object.keys(fam).length ? `<section class="card"><h2>Family</h2><p class="xs muted">Kept in your sheet, not in the total above</p>
+      ${Object.entries(fam).map(([o, list]) => `<div class="row"><span><b>${esc(o)}</b><br><small class="muted">${esc(list.map(i => i.notes || i.name).join(', '))}</small></span><span class="right"><b>${esc(shortAmt(list.reduce((s, i) => s + val(i), 0)))}</b></span></div>`).join('')}</section>` : ''}
+    <div class="card row sm"><span>Invested this month <b>${F(sum.invested, { decimals: 0 })}</b>${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })} plan` : ''}</span><a href="#budget" class="b">Plan</a></div>`;
 }
 function spark(vals) {
   const w = 340, h = 70, min = Math.min(...vals), max = Math.max(...vals), r = max - min || 1;

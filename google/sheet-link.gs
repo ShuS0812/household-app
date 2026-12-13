@@ -37,7 +37,7 @@ function readInvestments_() {
   const head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
   const col = function (name) { return head.indexOf(name); };
   const c = {
-    date: col('date'), type: col('type'), platform: col('platform'), kind: col('type of investment'),
+    mode: col('mode'), date: col('date'), type: col('type'), platform: col('platform'), kind: col('type of investment'),
     inr: col('inr'), myr: col('myr'), usd: col('usd'), eur: col('eur'), gbp: col('gbp'),
     current: col('current value'), updated: col('last update'), withdrawn: col('withdrawn'), pct: col('%increment'),
   };
@@ -45,10 +45,12 @@ function readInvestments_() {
   const rows = [];
   for (let i = 1; i < values.length; i++) {
     const r = values[i];
+    const mode = String(get(r, 'mode')).trim();
+    if (/^total$/i.test(mode)) break; // everything below the Total row is notes
     const type = String(get(r, 'type')).trim(), platform = String(get(r, 'platform')).trim();
     if (!type && !platform) continue;
     rows.push({
-      row: i + 1, type: type, platform: platform, kind: String(get(r, 'kind')).trim(),
+      row: i + 1, mode: mode, type: type, platform: platform, kind: String(get(r, 'kind')).trim(),
       inr: num_(get(r, 'inr')), myr: num_(get(r, 'myr')), usd: num_(get(r, 'usd')), eur: num_(get(r, 'eur')), gbp: num_(get(r, 'gbp')),
       current: num_(get(r, 'current')), withdrawn: String(get(r, 'withdrawn')).trim(),
       date: iso_(get(r, 'date')), updated: get(r, 'updated') instanceof Date ? iso_(get(r, 'updated')) : String(get(r, 'updated')).trim(),

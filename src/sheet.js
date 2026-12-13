@@ -17,14 +17,20 @@ const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const nOrNull = v => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
 /**
- * Turn Investment-tab rows into app investments.
- * Value: Current Value (rupees), else the INR amount invested, else the MYR amount.
- * Rows marked Withdrawn are left out. The "Mode" column is ignored.
+ * Turn Investment-tab rows into app investments, one per Type + Platform (rows sharing both are added together,
+ * e.g. 13 fixed deposits become one "Fixed Deposit · Fixed").
+ * Value: Current Value (rupees), else the INR amount put in, else the MYR amount. Invested: the INR column.
+ * Reading stops at the sheet's "Total" row (or the first gap in rows); rows marked Withdrawn are left out.
  */
 export function sheetToInvestments(rows = []) {
-  const out = [], skipped = [], seen = {};
+  const groups = new Map(), skipped = [];
+  let lastRow = null;
   for (const r of rows) {
-    const name = String(r.type || r.platform || '').trim();
+    if (/^total$/i.test(String(r.mode || '').trim())) break;
+    if (lastRow !== null && r.row && r.row !== lastRow + 1) break; // the Total row and notes below it
+    lastRow = r.row ?? lastRow;
+    const type = String(r.type || '').trim(), platform = String(r.platform || '').trim();
+    const name = type || platform;
     if (!name) continue;
     if (r.withdrawn && !/^(n|no|-)$/i.test(String(r.withdrawn).trim())) { skipped.push(`${name} (withdrawn)`); continue; }
     const current = nOrNull(r.current), inr = nOrNull(r.inr), myr = nOrNull(r.myr);
@@ -33,22 +39,29 @@ export function sheetToInvestments(rows = []) {
     else if (inr !== null) value = inr;
     else if (myr !== null) { value = myr; currency = 'MYR'; }
     if (value === null) { skipped.push(`${name} (no amount)`); continue; }
-    let key = `${norm(name)}|${norm(r.platform)}`;
-    seen[key] = (seen[key] || 0) + 1;
-    if (seen[key] > 1) key += `|${seen[key]}`;
-    const base = currency === 'INR' ? inr : myr;
-    const gain = base && current !== null && currency === 'INR' ? Math.round(((value - base) / base) * 100) : null;
-    const invested = gain !== null && value !== base ? `${gain >= 0 ? '+' : ''}${gain}% on money put in` : '';
-    out.push({
-      sheet_key: key, name, type: String(r.kind || '').trim() || 'Other', currency, value: Math.round(value * 100) / 100,
-      notes: [r.platform && norm(r.platform) !== norm(name) ? r.platform : '', invested].filter(Boolean).join(' · '),
-    });
+    // Whose it is: the Mode column, or a name at the end of the platform ("SIP - Ankush - Tripti").
+    const owner = String(r.mode || '').trim() || ((platform.match(/\s-\s.+\s-\s*([A-Z][a-z]+)\s*$/) || [])[1]) || null;
+    const key = `${norm(type)}|${norm(platform)}|${currency}|${norm(owner)}`;
+    const g = groups.get(key) || { sheet_key: key, name, type: name, platform, currency, owner, value: 0, invested: 0, count: 0, investedKnown: true };
+    g.value += value; g.count++;
+    const put = currency === 'INR' ? inr : myr;
+    if (put !== null) g.invested += put; // a row without an amount put in counts as 0
+    groups.set(key, g);
   }
-  return { items: out, skipped };
+  const items = [...groups.values()].map(g => ({
+    sheet_key: g.sheet_key, name: g.name, type: g.type, currency: g.currency, owner: g.owner,
+    value: Math.round(g.value * 100) / 100, invested: Math.round(g.invested * 100) / 100,
+    notes: [g.platform && norm(g.platform) !== norm(g.name) ? g.platform.trim() : '', g.count > 1 ? `${g.count} holdings` : ''].filter(Boolean).join(' · '),
+  }));
+  return { items, skipped };
 }
 
 /** Sync sheet items into the store: update changed values (keeping history), add new ones, drop ones gone from the sheet. */
 export async function applySheet(store, data, items, today) {
+  // Before the investments.invested column exists, save without it.
+  let noInvested = false;
+  const strip = o => { if (!noInvested) return o; const { invested, ...rest } = o; return rest; };
+  const tryWrite = async fn => { try { return await fn(); } catch (e) { if (noInvested || !/invested/i.test(e.message || '')) throw e; noInvested = true; return fn(); } };
   const existing = data.investments.filter(i => i.sheet_key);
   let added = 0, changed = 0, removed = 0;
   const logValue = async (id, value) => {
@@ -59,11 +72,11 @@ export async function applySheet(store, data, items, today) {
   for (const it of items) {
     const ex = existing.find(i => i.sheet_key === it.sheet_key);
     if (!ex) {
-      const r = await store.insert('investments', { ...it, owner: null, value_date: today, prev_value: null });
+      const r = await tryWrite(() => store.insert('investments', strip({ ...it, value_date: today, prev_value: null })));
       await logValue(r.id, it.value); added++;
-    } else if (Number(ex.value) !== it.value || ex.currency !== it.currency || ex.name !== it.name || ex.type !== it.type || (ex.notes || '') !== it.notes) {
+    } else if (Number(ex.value) !== it.value || ex.currency !== it.currency || ex.name !== it.name || ex.type !== it.type || (ex.owner ?? null) !== (it.owner ?? null) || (ex.notes || '') !== it.notes || (ex.invested ?? null) !== it.invested) {
       const valueChanged = Number(ex.value) !== it.value;
-      await store.update('investments', ex.id, { ...it, ...(valueChanged ? { prev_value: ex.value, value_date: today } : {}) });
+      await tryWrite(() => store.update('investments', ex.id, strip({ ...it, ...(valueChanged ? { prev_value: ex.value, value_date: today } : {}) })));
       if (valueChanged) { await logValue(ex.id, it.value); changed++; }
     }
   }
@@ -85,4 +98,11 @@ export function matchingBill(s, bills) {
   const words = norm(s.name).replace(/…\d+/, '').split(' ').filter(w => w.length > 2);
   return bills.find(b => (s.amount && b.amount && b.currency === s.currency && Math.abs(b.amount - s.amount) <= Math.max(1, s.amount * 0.001)) ||
     words.some(w => norm(b.name).split(/[^a-z0-9]+/).includes(w))) || null;
+}
+
+/** The person whose investments make up the main total: whoever owns the most rows (the others are shown separately). */
+export function mainOwner(investments) {
+  const n = {};
+  for (const i of investments) n[i.owner ?? ''] = (n[i.owner ?? ''] || 0) + 1;
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
 }

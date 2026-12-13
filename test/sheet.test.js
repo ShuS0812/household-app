@@ -15,9 +15,10 @@ test('sheet rows become investments: current value first, withdrawn skipped', ()
   const { items, skipped } = sheetToInvestments(rows);
   assert.equal(items.length, 3);
   assert.deepEqual(items.map(i => [i.name, i.value, i.currency, i.type]), [
-    ['Angel Investment', 11698, 'INR', 'Angel Investment'], ['Asset Funding', 22155, 'INR', 'SmartCrowd'], ['Malaysia gold', 2000, 'MYR', 'Gold']]);
+    ['Angel Investment', 11698, 'INR', 'Angel Investment'], ['Asset Funding', 22155, 'INR', 'Asset Funding'], ['Malaysia gold', 2000, 'MYR', 'Malaysia gold']]);
   assert.match(skipped[0], /Old FD/);
-  assert.equal(items[0].notes, 'Seedrs · -74% on money put in');
+  assert.equal(items[0].notes, 'Seedrs');
+  assert.equal(items[0].invested, 44883);
 });
 
 test('refresh updates changed values, keeps history and removes rows gone from the sheet', async () => {
@@ -43,4 +44,19 @@ test('email suggestions: rows and matching an existing bill', () => {
   const bills = [{ name: 'Policybazaar', amount: 19444, currency: 'INR' }, { name: 'Rent', amount: 5000, currency: 'MYR' }];
   assert.equal(matchingBill(s[0], bills).name, 'Policybazaar');
   assert.equal(matchingBill({ name: 'LIC …8724', amount: 14945, currency: 'INR' }, bills), null);
+});
+
+test('sheet: rows with the same Type and Platform add up; reading stops at the Total row; family rows keep their owner', async () => {
+  const { sheetToInvestments, mainOwner } = await import('../src/sheet.js');
+  const { items } = sheetToInvestments([
+    { row: 2, mode: 'Shu', type: 'Fixed Deposit', platform: 'Fixed', inr: 100, current: 110 },
+    { row: 3, mode: 'Shu', type: 'Fixed Deposit', platform: 'Fixed', inr: 200, current: 230 },
+    { row: 4, mode: 'Tripti', type: 'Ankush MF', platform: 'SIP - Ankush - Tripti', inr: 50, current: 60 },
+    { row: 5, mode: 'Total', type: '', platform: '' },
+    { row: 9, mode: 'Shu', type: 'Mutual Fund', platform: 'Below total', inr: 1, current: 1 },
+  ]);
+  assert.equal(items.length, 2);
+  assert.deepEqual([items[0].value, items[0].invested, items[0].notes], [340, 300, 'Fixed · 2 holdings']);
+  assert.equal(items[1].owner, 'Tripti');
+  assert.equal(mainOwner(items), 'Shu');
 });
