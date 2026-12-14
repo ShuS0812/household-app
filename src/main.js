@@ -961,10 +961,10 @@ function addView() {
           <li>New bank messages then land in the app and get filed on their own.</li>
         </ol></details>
     </section>
-    ${onPhone() ? `<label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Read on this phone, not uploaded.</span><input type="file" accept="image/*" data-act="shot" hidden></label>
+    ${onPhone() ? `<label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Pick several at once. Read on this phone, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>
       <div class="card sm row gap">${icon('doc', 22, 'var(--brand)')}<span><b>Bank statements</b> are added from a computer: open <span class="b">${esc(appLink().replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span> in a browser, sign in, then Add. They appear here straight away.</span></div>`
     : `<label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once. Read in this browser, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
-      <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Pick a picture, drop it here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one. Read in this browser, not uploaded.</span><input type="file" accept="image/*" data-act="shot" hidden></label>`}
+      <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Pick one or more pictures, drop them here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one. Read in this browser, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>`}
     <section><h2 class="sm muted">Or type it in</h2>
       <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
     ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
@@ -994,8 +994,8 @@ function reviewView() {
   if (!r) return `${back('add', 'Add')}<p class="empty">Nothing to review.</p>`;
   const cats = catNames();
   return `${back('add', 'Add')}
-    <h1 class="h1b">Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? 'in your screenshot' : 'in those messages'}</h1>
-    ${r.preview ? `<div class="row gap top-al"><img class="thumb" src="${r.preview}" alt="Your screenshot"><div class="sm muted">Read on this device. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
+    <h1 class="h1b">Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? ([].concat(r.preview || []).length > 1 ? `in your ${[].concat(r.preview).length} screenshots` : 'in your screenshot') : 'in those messages'}</h1>
+    ${r.preview ? `<div class="row gap top-al"><div class="thumbs">${[].concat(r.preview).map((u, i) => `<img class="thumb" src="${u}" alt="Your screenshot ${i + 1}">`).join('')}</div><div class="sm muted">Read on this device. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
     <form data-form="review">
       <div class="card flush">
       ${r.items.map((t, i) => `<div class="rv">
@@ -1456,19 +1456,32 @@ async function parseFile(f) {
   return parseStatementRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false }));
 }
 
-async function readScreenshot(file) {
-  state.busy = 'Reading screenshot on this device…'; render();
+async function readScreenshot(input) {
+  const files = (Array.isArray(input) ? input : [input]).filter(Boolean);
+  if (!files.length) return;
+  const many = files.length > 1;
+  state.busy = `Reading ${many ? `${files.length} screenshots` : 'screenshot'} on this device…`; render();
   try {
     const { ocrImage, itemsFromText } = await import('./ocr.js');
-    const text = await ocrImage(file, p => { state.busy = `Reading screenshot… ${Math.round(p * 100)}%`; render(); });
-    const items = itemsFromText(text, today()).map(it => {
-      const c = applyRules(classify({ date: it.date, description: it.line, amount: it.amount }, ownOpts()));
-      return { ...c, payee: it.merchant || c.payee, currency: it.currency };
-    });
+    const items = [], dup = new Set(), errors = [];
+    for (const [n, file] of files.entries()) {
+      try {
+        const text = await ocrImage(file, p => { state.busy = `Reading screenshot${many ? ` ${n + 1} of ${files.length}` : ''}… ${Math.round(p * 100)}%`; render(); });
+        for (const it of itemsFromText(text, today())) {
+          const c = applyRules(classify({ date: it.date, description: it.line, amount: it.amount }, ownOpts()));
+          const x = { ...c, payee: it.merchant || c.payee, currency: it.currency };
+          // Overlapping screenshots of the same list: keep each payment once.
+          const k = `${x.payee.toLowerCase()}|${x.amount}|${x.date}`;
+          if (dup.has(k)) continue; dup.add(k); items.push(x);
+        }
+      } catch (e) { errors.push(`${file.name || `Picture ${n + 1}`}: ${e.message || e}`); }
+    }
     const seen = new Set(state.data.transactions.filter(t => t.amount < 0).map(t => `${(t.payee || '').toLowerCase()}|${Math.abs(t.amount)}`));
     for (const it of items) it.asBill = billish(it) || seen.has(`${it.payee.toLowerCase()}|${Math.abs(it.amount)}`);
     state.busy = null;
-    startReview('screenshot', items, URL.createObjectURL(file));
+    if (errors.length && !items.length) throw new Error(errors.join('; '));
+    startReview('screenshot', items, files.map(f => URL.createObjectURL(f)));
+    if (errors.length) toast(`Couldn't read ${errors.length} picture${errors.length > 1 ? 's' : ''}`);
   } catch (e) { state.busy = null; state.error = `Couldn't read that picture: ${e.message || e}`; render(); }
 }
 
@@ -1551,7 +1564,7 @@ app.addEventListener('change', async e => {
   if (!files.length || !a) return;
   e.target.value = '';
   if (a === 'statement') await importStatements(files);
-  else if (a === 'shot') await readScreenshot(files[0]);
+  else if (a === 'shot') await readScreenshot(files.filter(f => !f.type || f.type.startsWith('image/')));
   else if (a === 'restore') { try { store.importAll(JSON.parse(await files[0].text())); await refresh(); } catch (err) { state.error = `Backup not readable: ${err.message}`; render(); } }
 });
 
@@ -1615,8 +1628,8 @@ document.addEventListener('drop', e => {
   if (state.view !== 'add') return;
   e.preventDefault();
   const files = [...(e.dataTransfer?.files || [])];
-  const img = imageFrom(files);
-  if (img) readScreenshot(img);
+  const imgs = files.filter(f => f.type?.startsWith('image/'));
+  if (imgs.length) readScreenshot(imgs);
   else if (files.length && !onPhone()) importStatements(files);
 });
 // Shortcut link: #habit?name=Walking&set=8234 (or add=500). Waits for data, then logs today and opens Habits.

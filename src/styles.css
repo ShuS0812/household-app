@@ -333,3 +333,4 @@ h2.who { display: flex; align-items: center; gap: 6px; margin: 14px 0 6px; color
 .maprow select.unmapped { border-color: var(--coral); color: var(--coral-ink); }
 a.maplink { text-decoration: none; color: inherit; margin-bottom: 10px; }
 a.primary.maplink { display: block; text-align: center; color: #fff; margin: 10px 0; }
+.thumbs { display: flex; gap: 6px; flex-wrap: wrap; max-width: 60%; } .thumbs .thumb { width: 56px; }
