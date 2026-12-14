@@ -223,6 +223,7 @@ function render() {
   const active = TAB_OF[v] || v;
   const badge = occurrences().filter(o => o.state === 'action').length;
   const noTabs = v === 'add' || v === 'review';
+  const typing = document.activeElement?.hasAttribute?.('data-mapsearch');
   app.innerHTML = `
     ${state.error ? `<div class="banner error" role="alert">${esc(state.error)} <button class="link" data-act="dismiss">Dismiss</button></div>` : ''}
     ${state.busy ? `<div class="banner busy" role="status">${esc(state.busy)}</div>` : ''}
@@ -230,7 +231,9 @@ function render() {
     ${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ''}
     ${v === 'home' ? `<a class="fab" href="#add" aria-label="Add">${icon('plus', 26)}</a>` : ''}
     ${noTabs ? '' : `<nav class="tabs">${TABS.map(([id, label, ic]) => `<a href="#${id}" class="${active === id ? 'on' : ''}" ${active === id ? 'aria-current="page"' : ''}><span class="ic">${icon(ic, 24)}${id === 'bills' && badge ? `<b class="badge">${badge}</b>` : ''}</span>${label}</a>`).join('')}</nav>`}`;
+  if (v === 'map') { filterMap(); if (typing) { const i = app.querySelector('[data-mapsearch]'); i?.focus(); i?.setSelectionRange?.(i.value.length, i.value.length); } }
 }
+app.addEventListener('input', e => { if (e.target.hasAttribute?.('data-mapsearch')) { state.mapQ = e.target.value; filterMap(); } });
 
 function loginView() {
   return `<main class="login"><div class="card"><h1>Our Household</h1><p class="muted">Sign in with the account set up for you.</p>
@@ -1059,33 +1062,55 @@ function mapScope() {
 }
 function mapGroups() {
   const { from, to } = mapScope();
+  const dir = state.mapDir || 'all';
   const known = new Set(catNames().filter(c => c !== 'Other'));
   const g = {};
   for (const t of state.data.transactions) {
-    if (t.date < from || t.date > to || t.amount >= 0 || t.kind === 'transfer') continue;
-    const k = t.payee || t.description || 'Unknown';
-    const x = g[k] = g[k] || { payee: k, list: [], total: 0, cats: {} };
-    x.list.push(t); x.total += inDisp(-t.amount, t.currency); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
+    if (t.date < from || t.date > to || !t.amount || t.kind === 'transfer') continue;
+    const credit = t.amount > 0;
+    if ((dir === 'out' && credit) || (dir === 'in' && !credit)) continue;
+    const name = t.payee || t.description || 'Unknown';
+    const k = `${name}|${credit ? 'in' : 'out'}`;
+    const x = g[k] = g[k] || { key: k, payee: name, credit, list: [], total: 0, cats: {} };
+    x.list.push(t); x.total += inDisp(Math.abs(t.amount), t.currency); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
   }
   return Object.values(g).map(x => {
     const cat = Object.entries(x.cats).sort((a, b) => b[1] - a[1])[0][0];
-    return { ...x, cat, mapped: known.has(cat) };
+    x.list.sort((a, b) => b.date.localeCompare(a.date));
+    return { ...x, cat, mixed: Object.keys(x.cats).length > 1, mapped: known.has(cat) };
   }).sort((a, b) => (a.mapped - b.mapped) || b.total - a.total);
 }
 function mapView() {
   const { sc, label } = mapScope();
+  const dir = state.mapDir || 'all';
   const groups = mapGroups(), cats = catNames();
   const open = groups.filter(x => !x.mapped);
-  const row = (x, i) => `<div class="rv maprow"><div class="grow"><b>${esc(x.payee)}</b><br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list.map(t => t.date).sort().at(-1)))}</small></div>
-    <div class="right"><b>${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for ${esc(x.payee)}">${x.mapped ? '' : '<option selected>Choose…</option>'}${cats.map(c => `<option ${x.mapped && c === x.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div></div>`;
+  const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
+  const tag = credit => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>`;
+  const row = (x, i) => {
+    const isOpen = state.mapOpen?.has(x.key);
+    return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.total)}`.toLowerCase())}">
+    <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
+    <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
+    ${isOpen ? `<div class="mapitems">${x.list.map(t => `<div class="row sm"><span class="grow">${esc(fmtShort(t.date))} · <span class="${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount), t.currency))}</span>${t.description && t.description !== x.payee ? `<br><small class="muted">${esc(t.description.slice(0, 80))}</small>` : ''}</span>
+      <select class="inl xs" data-maptx="${t.id}" aria-label="Budget item for this one">${opts(t.category || 'Other', false)}</select></div>`).join('')}<p class="xs muted">Changing one here only moves that payment. The dropdown above moves them all and is remembered.</p></div>` : ''}</div>`;
+  };
   state.mapList = groups;
   return `${back('budget', 'Budget')}
     <header class="top"><h1>Where's the money going?</h1></header>
     <div class="seg">${[['cycle', 'This budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
-    <p class="sm muted">${esc(label)} · money out, by who it was paid to. Pick the budget item for each. The app remembers it for next time.</p>
+    <div class="seg">${[['all', 'All'], ['out', 'Debits (out)'], ['in', 'Credits (in)']].map(([k, l]) => `<button class="${dir === k ? 'on' : ''}" data-act="map-dir" data-s="${k}">${l}</button>`).join('')}</div>
+    <label class="search"><span class="sr">Search</span><input type="search" data-mapsearch placeholder="Search payee, budget item or amount" value="${esc(state.mapQ || '')}" autocomplete="off"></label>
+    <p class="sm muted">${esc(label)}. Pick the budget item for each payee; the app remembers it. Tap a payee to change single payments.</p>
     ${open.length ? `<h2 class="sm">Not mapped yet · ${open.length}</h2><div class="card flush">${groups.map((x, i) => x.mapped ? '' : row(x, i)).join('')}</div>` : groups.length ? '<p class="sm green">Everything here is mapped to your budget.</p>' : ''}
     ${groups.some(x => x.mapped) ? `<h2 class="sm">Mapped · change any</h2><div class="card flush">${groups.map((x, i) => x.mapped ? row(x, i) : '').join('')}</div>` : ''}
-    ${groups.length ? '' : '<p class="empty">No spending in this period yet. Add a statement, screenshot or SMS first.</p>'}`;
+    ${groups.length ? '<p class="sm muted nomatch" hidden>Nothing matches your search.</p>' : '<p class="empty">Nothing in this period yet. Add a statement, screenshot or SMS first.</p>'}`;
+}
+function filterMap() {
+  const q = (state.mapQ || '').trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll('.maprow-wrap').forEach(el => { const ok = !q || el.dataset.q.includes(q); el.hidden = !ok; if (ok) shown++; });
+  const nm = document.querySelector('.nomatch'); if (nm) nm.hidden = shown > 0;
 }
 // Add an item to this budget month's plan (copying last month's plan if there isn't one yet).
 function newCategory(onAdded, forWhat) {
@@ -1104,7 +1129,7 @@ function newCategory(onAdded, forWhat) {
   });
 }
 async function mapPayee(x, category) {
-  const kind = kindFor(category, false);
+  const kind = kindFor(category, !!x.credit);
   for (const t of x.list) if (t.category !== category || t.kind !== kind) await store.update('transactions', t.id, { category, kind });
   await rememberPayee(x.payee, category, kind);
 }
@@ -1606,7 +1631,8 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
     export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),
@@ -1624,6 +1650,14 @@ app.addEventListener('change', async e => {
     const x = state.mapList?.[+e.target.dataset.map], c = e.target.value;
     if (c === '__new') { render(); return x && newCategory(n => mapPayee(x, n), x.payee); }
     if (x && c && c !== 'Choose…') await act(() => mapPayee(x, c), `${x.payee} → ${c}`);
+    return;
+  }
+  if (e.target.dataset.maptx !== undefined) {
+    const t = find('transactions', e.target.dataset.maptx), c = e.target.value;
+    if (!t) return;
+    const save = n => store.update('transactions', t.id, { category: n, kind: kindFor(n, t.amount > 0) });
+    if (c === '__new') { render(); return newCategory(save, t.payee); }
+    await act(() => save(c), `Moved to ${c}`);
     return;
   }
   // Review: keep edits in state so a re-render (e.g. after adding a budget item) doesn't lose them.

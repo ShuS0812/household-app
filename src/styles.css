@@ -338,3 +338,12 @@ a.primary.maplink { display: block; text-align: center; color: #fff; margin: 10p
 .ledger .row { padding: 3px 0; }
 .ledger .total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; font-weight: 600; }
 .planledger { background: var(--bg); border-radius: 10px; padding: 8px 12px; margin: 10px 0; position: sticky; bottom: 0; }
+.dc { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; vertical-align: middle; }
+.dc.db { background: var(--coral-bg); color: var(--coral-ink); }
+.dc.cr { background: var(--green-bg); color: var(--green); }
+.maprow .plain { text-align: left; }
+.mapitems { padding: 0 12px 10px 18px; border-left: 2px solid var(--line); margin: 0 0 8px 12px; }
+.mapitems .row { padding: 6px 0; border-bottom: 1px solid var(--line); gap: 8px; align-items: center; }
+.mapitems select { max-width: 140px; }
+label.search { display: block; margin: 8px 0; }
+label.search input { width: 100%; }
