@@ -1000,10 +1000,8 @@ function addView() {
           <li>New bank messages then land in the app and get filed on their own.</li>
         </ol></details>
     </section>
-    ${onPhone() ? `<label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Pick several at once. Read on this phone, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>
-      <div class="card sm row gap">${icon('doc', 22, 'var(--brand)')}<span><b>Bank statements</b> are added from a computer: open <span class="b">${esc(appLink().replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span> in a browser, sign in, then Add. They appear here straight away.</span></div>`
-    : `<label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once. Read in this browser, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
-      <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Pick one or more pictures, drop them here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one. Read in this browser, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>`}
+    <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshots</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Pick several at once${onPhone() ? '' : `, drop them here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one`}. Read on this device, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>
+    <label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once${onPhone() ? ' from Files' : ''}. Read on this device, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf" data-act="statement" multiple hidden></label>
     <section><h2 class="sm muted">Or type it in</h2>
       <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
     ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
@@ -1714,7 +1712,7 @@ document.addEventListener('drop', e => {
   const files = [...(e.dataTransfer?.files || [])];
   const imgs = files.filter(f => f.type?.startsWith('image/'));
   if (imgs.length) readScreenshot(imgs);
-  else if (files.length && !onPhone()) importStatements(files);
+  else if (files.length) importStatements(files);
 });
 // Shortcut link: #habit?name=Walking&set=8234 (or add=500). Waits for data, then logs today and opens Habits.
 async function habitFromUrl(q, tries = 0) {
