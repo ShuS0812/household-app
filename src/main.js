@@ -1176,7 +1176,9 @@ function prefsView() {
     <div class="card"><h2>Reminders</h2><p class="sm muted">Bills show as Needs funding ${REMIND_DAYS} days before they're due and stay until someone taps Account funded.</p>
       <div class="actions wrap">${'Notification' in window ? `<button data-act="notify">${Notification.permission === 'granted' ? 'Alerts on ✓' : 'Turn on alerts'}</button>` : ''}<button data-act="ics">Add bills to calendar</button></div></div>
     ${store.kind === 'local' ? `<div class="card"><h2>Data on this device</h2><p class="sm muted">Saved in this browser only until the shared version is set up.</p>
-      <div class="actions wrap"><button data-act="export">Back up</button><label class="button">Restore<input type="file" accept=".json" data-act="restore" hidden></label><button class="danger" data-act="wipe">Erase all</button></div></div>` : ''}
+      <div class="actions wrap"><button data-act="export">Back up</button><label class="button">Restore<input type="file" accept=".json" data-act="restore" hidden></label></div></div>` : ''}
+    ${true ? `<div class="card danger-zone"><h2>Start over</h2><p class="sm muted">Delete all household data${store.kind === 'supabase' ? ' for both of you' : ' on this device'}: transactions, budget plans, bills, accounts, investments, to-dos and rules. Your logins stay.</p>
+      <div class="actions wrap"><button data-act="export">Back up first</button><button class="danger" data-act="reset">Reset all data…</button></div></div>` : ''}
     <p class="xs muted">Version 1.0</p>`;
 }
 
@@ -1329,6 +1331,31 @@ function txDialog(t = {}) {
   });
 }
 
+// Reset: two confirmations, the second needs RESET typed.
+const RESET_ORDER = ['investment_values', 'investments', 'bill_events', 'bills', 'task_log', 'tasks', 'transactions', 'accounts', 'budget_plans', 'inbox', 'payee_rules', 'suggestions'];
+function resetStep1() {
+  openDialog(`<h2>Reset all data?</h2>
+    <p>This deletes everything in the app for <b>both</b> of you: transactions, budget plans, bills and reminders, accounts, investments, to-dos, habits, shopping lists and mapping rules.</p>
+    <p class="sm muted">Your logins stay. Tap "Back up first" in Settings if you might want it back.</p>
+    <label class="inline"><input type="checkbox" name="keep" checked> Keep settings (Google Sheet link, month start day, exchange rate, names)</label>
+    <div class="actions"><button class="danger" value="next">Continue</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (_b, fd) => resetStep2(!!fd.keep));
+}
+function resetStep2(keepSettings) {
+  openDialog(`<h2>Are you sure?</h2><p>This can't be undone. Type <b>RESET</b> to delete everything.</p>
+    <label>Type RESET<input name="c" autocomplete="off" autocapitalize="characters" required></label>
+    <div class="actions"><button class="danger" value="go">Delete everything</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (_b, fd) => {
+    if ((fd.c || '').trim().toUpperCase() !== 'RESET') { toast('Not reset: RESET wasn\'t typed'); return; }
+    state.busy = 'Deleting all data…'; render();
+    try {
+      for (const t of RESET_ORDER) await store.clear(t, t === 'suggestions' && keepSettings ? { col: 'status', val: 'setting' } : null);
+      if (!keepSettings) { try { const s = localSettings(); localStorage.setItem('hh:settings', JSON.stringify({ display: s.display })); } catch {} }
+      state.importResult = null; state.review = null;
+    } finally { state.busy = null; }
+    await refresh(); go('home'); toast('All data deleted');
+  });
+}
 function invRename(k) {
   openDialog(`<h2>Rename</h2><p class="sm muted">In your sheet: <b>${esc(k)}</b>. The app shows your name instead, on every phone, and keeps it each time it reads the sheet.</p>
     <label>Show as<input name="n" value="${esc(invNames()[k] || '')}" placeholder="${esc(k)}" autocomplete="off"></label>
@@ -1639,7 +1666,8 @@ app.addEventListener('click', e => {
     'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
-    export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),
+    export: async () => download(`household-backup-${today()}.json`, JSON.stringify(await store.exportAll()), 'application/json'),
+    reset: () => resetStep1(),
     wipe: () => openDialog(`<h2>Erase everything on this device?</h2><p>This can't be undone. Back up first if unsure.</p><div class="actions"><button class="danger" value="save">Erase</button><button value="cancel" formnovalidate>Cancel</button></div>`,
       async () => { store.importAll(Object.fromEntries(TABLE_NAMES.map(t => [t, []]))); await refresh(); }),
     signout: () => store.signOut(),

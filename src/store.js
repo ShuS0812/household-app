@@ -50,6 +50,7 @@ export class LocalStore {
   onChange(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
   exportAll() { return Object.fromEntries(TABLES.map(t => [t, this.read(t)])); }
   importAll(data) { for (const t of TABLES) if (Array.isArray(data[t])) this.write(t, data[t]); }
+  async clear(t, keep) { this.write(t, keep ? this.read(t).filter(r => r[keep.col] === keep.val) : []); }
 }
 
 export class SupabaseStore {
@@ -118,8 +119,19 @@ export class SupabaseStore {
     this.emit();
   }
   onChange(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
-  exportAll() { return {}; }
+  async exportAll() {
+    const out = {};
+    for (const t of TABLES) out[t] = await this.list(t).catch(() => []);
+    return out;
+  }
   importAll() { throw new Error('Restore is only for the on-device version.'); }
+  /** Delete every row of a table (optionally keeping rows a filter matches). */
+  async clear(t, keep) {
+    let q = this.client.from(t).delete().not('id', 'is', null);
+    if (keep) q = q.neq(keep.col, keep.val);
+    const { error } = await q;
+    if (error && !/does not exist|schema cache/i.test(error.message)) throw error;
+  }
 }
 
 /** Pick the backend from build-time env (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). */
