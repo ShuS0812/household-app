@@ -964,7 +964,7 @@ function addView() {
     ${onPhone() ? `<label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Read on this phone, not uploaded.</span><input type="file" accept="image/*" data-act="shot" hidden></label>
       <div class="card sm row gap">${icon('doc', 22, 'var(--brand)')}<span><b>Bank statements</b> are added from a computer: open <span class="b">${esc(appLink().replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span> in a browser, sign in, then Add. They appear here straight away.</span></div>`
     : `<label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once. Read in this browser, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx" data-act="statement" multiple hidden></label>
-      <div class="card sm row gap">${icon('camera', 22, 'var(--blue)')}<span><b>Screenshots</b> are added from the app on your iPhone: Add, then Screenshot.</span></div>`}
+      <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshot</b><span class="sm muted">Pick a picture, drop it here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one. Read in this browser, not uploaded.</span><input type="file" accept="image/*" data-act="shot" hidden></label>`}
     <section><h2 class="sm muted">Or type it in</h2>
       <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
     ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
@@ -995,7 +995,7 @@ function reviewView() {
   const cats = catNames();
   return `${back('add', 'Add')}
     <h1 class="h1b">Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? 'in your screenshot' : 'in those messages'}</h1>
-    ${r.preview ? `<div class="row gap top-al"><img class="thumb" src="${r.preview}" alt="Your screenshot"><div class="sm muted">Read on this phone. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
+    ${r.preview ? `<div class="row gap top-al"><img class="thumb" src="${r.preview}" alt="Your screenshot"><div class="sm muted">Read on this device. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
     <form data-form="review">
       <div class="card flush">
       ${r.items.map((t, i) => `<div class="rv">
@@ -1457,7 +1457,7 @@ async function parseFile(f) {
 }
 
 async function readScreenshot(file) {
-  state.busy = 'Reading screenshot on this phone…'; render();
+  state.busy = 'Reading screenshot on this device…'; render();
   try {
     const { ocrImage, itemsFromText } = await import('./ocr.js');
     const text = await ocrImage(file, p => { state.busy = `Reading screenshot… ${Math.round(p * 100)}%`; render(); });
@@ -1603,6 +1603,22 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+// On a computer, a screenshot can also be pasted (Ctrl/⌘+V) or dropped on the Add page.
+const imageFrom = list => [...(list || [])].find(f => f.type?.startsWith('image/'));
+document.addEventListener('paste', e => {
+  if (state.view !== 'add' || e.target.closest?.('input, textarea')) return;
+  const f = imageFrom([...(e.clipboardData?.items || [])].map(i => i.kind === 'file' ? i.getAsFile() : null).filter(Boolean));
+  if (f) { e.preventDefault(); readScreenshot(f); }
+});
+document.addEventListener('dragover', e => { if (state.view === 'add') e.preventDefault(); });
+document.addEventListener('drop', e => {
+  if (state.view !== 'add') return;
+  e.preventDefault();
+  const files = [...(e.dataTransfer?.files || [])];
+  const img = imageFrom(files);
+  if (img) readScreenshot(img);
+  else if (files.length && !onPhone()) importStatements(files);
+});
 // Shortcut link: #habit?name=Walking&set=8234 (or add=500). Waits for data, then logs today and opens Habits.
 async function habitFromUrl(q, tries = 0) {
   const name = (q.get('name') || '').trim().toLowerCase();
