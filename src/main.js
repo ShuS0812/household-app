@@ -306,6 +306,7 @@ function budgetView() {
         <div><small>Spent</small><b>${F(sum.spent, { decimals: 0 })}</b></div>
       </div>
     </section>
+    ${ledgerCard(sum)}
     <section class="card">
       <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
       ${sum.cats.filter(c => c.limit || c.spent).map(c => {
@@ -315,7 +316,7 @@ function budgetView() {
       }).join('')}
       ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
     </section>
-    ${hot || sum.unplanned > 0 ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}${sum.unplanned > 0 ? `${F(sum.unplanned, { decimals: 0 })} of income has no job yet. Move it to savings?` : ''}</div>` : ''}
+    ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
     ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per category. Bills come in from the Bills tab.</p>
       <button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button>
       <p class="sm muted">Spent so far: ${F(sum.spent)}</p></section>`}
@@ -324,6 +325,24 @@ function budgetView() {
       ${txs.slice(0, 60).map(txRow).join('') || '<p class="empty">Nothing logged in this period yet. Import a statement or paste bank SMS from Add.</p>'}
       ${txs.length > 60 ? `<p class="sm muted">Showing 60 of ${txs.length}.</p>` : ''}
     </section>`;
+}
+
+// Plan ledger: income minus everything given a job (bills, budget items, investing) = not planned yet.
+function ledgerLines({ income, bills, cats, invest }) {
+  const left = income - bills - cats - invest;
+  return { left, html: `<div class="ledger">
+    <div class="row"><span>Income</span><b>${F(income, { decimals: 0 })}</b></div>
+    <div class="row muted"><span>− Bills this month</span><span>${F(bills, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Budget items</span><span>${F(cats, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Investing</span><span>${F(invest, { decimals: 0 })}</span></div>
+    <div class="row total ${left < 0 ? 'red' : left > 0 ? 'amber' : 'green'}"><span>${left < 0 ? 'Planned more than income' : left > 0 ? 'Not planned yet' : 'All of it is planned'}</span><b>${F(Math.abs(left), { decimals: 0 })}</b></div>
+  </div>` };
+}
+function ledgerCard(sum) {
+  const cats = sum.cats.reduce((s, c) => s + (c.limit || 0), 0);
+  const { left, html } = ledgerLines({ income: sum.planIncome, bills: sum.billsAll, cats, invest: sum.investTarget });
+  return `<section class="card"><div class="row"><h2>Plan ledger</h2><button class="link b" data-act="plan">${left > 0 ? 'Plan the rest' : 'Edit plan'}</button></div>${html}
+    ${left > 0 ? '<p class="xs muted">Give it a job: add to a budget item, raise investing, or add a "Savings" item.</p>' : left < 0 ? '<p class="xs muted">Lower some limits or the investing goal so the plan fits your income.</p>' : ''}</section>`;
 }
 
 function txRow(t) {
@@ -1128,6 +1147,7 @@ function openDialog(html, onSubmit) {
     await act(() => onSubmit(btn, fd));
   });
   dlg.showModal();
+  return dlg;
 }
 const btns = del => `<div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button>${del ? '<button class="danger" value="delete" formnovalidate>Delete</button>' : ''}</div>`;
 const curSel = (v = 'MYR') => `<select name="currency">${['MYR', 'INR'].map(c => `<option ${v === c ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
@@ -1308,17 +1328,28 @@ function planDialog() {
   const ex = planFor(cyc.start);
   const base = ex || lastPlan() || { income: '', categories: DEFAULT_CATEGORIES, currency: disp() };
   const rows = [...base.categories, { name: '', limit: '' }, { name: '', limit: '' }];
-  openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
+  const billsDisp = cycleSummary(cyc).billsAll;
+  const dlg = openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
     <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
     <label>Invest each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="SIPs, PPF, Public Gold, Moomoo…"></label>
     <p class="sm muted">Monthly limit per category. Bills count separately. Clear a name to remove it.</p>
     ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${esc(c.limit)}" placeholder="Limit" aria-label="Limit"></div>`).join('')}
+    <div class="planledger" aria-live="polite"></div>
     ${btns(false)}`,
   async (_b, fd) => {
     const categories = rows.map((_, i) => ({ name: (fd[`n${i}`] || '').trim(), limit: Number(fd[`l${i}`] || 0) })).filter(c => c.name);
     const row = { cycle_start: cyc.start, income: Number(fd.income || 0), currency: fd.currency, invest_target: Number(fd.invest_target || 0), categories };
     return ex ? store.update('budget_plans', ex.id, row) : store.insert('budget_plans', row);
   });
+  // Live ledger while typing, in the plan's currency.
+  const form = dlg.querySelector('form'), box = dlg.querySelector('.planledger');
+  const upd = () => {
+    const fd = Object.fromEntries(new FormData(form)), cur = fd.currency || disp();
+    const toDisp = v => convert(Number(v || 0), cur, disp());
+    const cats = rows.reduce((s, _, i) => s + ((fd[`n${i}`] || '').trim() ? toDisp(fd[`l${i}`]) : 0), 0);
+    box.innerHTML = ledgerLines({ income: toDisp(fd.income), bills: billsDisp, cats, invest: toDisp(fd.invest_target) }).html;
+  };
+  form.addEventListener('input', upd); upd();
 }
 
 function smsDialog() {
