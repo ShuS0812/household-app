@@ -217,7 +217,7 @@ const bankTag = a => a ? `<span class="bank b-${esc((a.bank || '').toLowerCase()
 
 function render() {
   if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
-  const views = { home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todosView, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
+  const views = { map: mapView, home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todosView, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
   const v = views[state.view] ? state.view : 'home';
   const active = TAB_OF[v] || v;
   const badge = occurrences().filter(o => o.state === 'action').length;
@@ -288,7 +288,8 @@ function budgetView() {
   const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
   const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
   return `
-    <header class="top"><h1>Budget</h1><div class="row gap">${curToggle('sm')}<a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
+    <header class="top"><h1>Budget</h1><div class="row gap">${curToggle('sm')}<a class="b row" href="#map">Map</a><a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
+    ${state.cycleOffset === 0 && unmappedCount() ? `<a class="card row sm maplink" href="#map"><span><b>${unmappedCount()} payee${unmappedCount() > 1 ? 's' : ''}</b> this month not mapped to your budget</span><span class="b">Map ${icon('right', 14)}</span></a>` : ''}
     <div class="cycle">
       <button data-act="cyc" data-d="-1" aria-label="Previous month">${icon('left', 18)}</button>
       <div><b>${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</b><div class="sm muted">Starts on the ${startDay()}${ord(startDay())} · <button class="link sm" data-act="start-day">change</button></div></div>
@@ -979,6 +980,7 @@ function importResultView() {
     <div class="row"><h2>Statements read</h2><button class="link" data-act="import-close">Close</button></div>
     ${r.files.map(f => `<div class="sm">${icon('check', 14)} ${esc(f.name)}: ${esc(f.bank)} ${f.currency}, ${f.added} new${f.dupes ? `, ${f.dupes} already in` : ''} (${fmtShort(f.from)} – ${fmtShort(f.to)})</div>`).join('')}
     ${r.errors.map(e => `<div class="sm red">${esc(e)}</div>`).join('')}
+    ${r.files.some(f => f.added) ? `<a class="primary wide big-btn maplink" href="#map">Map this month's spending to your budget${unmappedCount() ? ` (${unmappedCount()} to do)` : ''}</a>` : ''}
     ${r.bills.length ? `<form data-form="bill-suggest"><h2>Repeating payments found</h2><p class="sm muted">Tick the ones you want reminders for.</p>
       ${r.bills.map((b, i) => `<label class="sugg"><input type="checkbox" name="b${i}" ${b.pre ? 'checked' : ''}><span><b>${esc(b.name)}</b> · ${b.variable ? '~' : ''}${money(b.amount, b.currency)} ${bankTag(acct(b.account_id))}<br>
         <small class="muted">${b.months} months · usually the ${b.day}${ord(b.day)} · next ${fmtShort(b.nextDue)}${b.variable ? ` · ${esc(fmt(b.min, b.currency, { decimals: 0 }))} to ${esc(fmt(b.max, b.currency, { decimals: 0 }))}` : ''}</small></span></label>`).join('')}
@@ -1008,6 +1010,59 @@ function reviewView() {
     </form>
     <p class="sm muted">Change a category to move an item, or pick "Bill, monthly" to add it to Bills.</p>`;
 }
+// ---------- Map spending to budget ----------
+// Every payee in the chosen period with a budget dropdown. A choice files all of that payee's items
+// in the period and is remembered for future statements, screenshots and SMS.
+function mapScope() {
+  const sc = state.mapScope || 'cycle';
+  const y = addDays(today(), -1);
+  if (sc === 'yesterday') return { sc, from: y, to: y, label: 'Yesterday' };
+  if (sc === 'week') return { sc, from: addDays(today(), -7), to: today(), label: 'Last 7 days' };
+  const c = cycleAt(); return { sc, from: c.start, to: c.end, label: `${fmtShort(c.start)} – ${fmtShort(c.end)}` };
+}
+function mapGroups() {
+  const { from, to } = mapScope();
+  const known = new Set(catNames().filter(c => c !== 'Other'));
+  const g = {};
+  for (const t of state.data.transactions) {
+    if (t.date < from || t.date > to || t.amount >= 0 || t.kind === 'transfer') continue;
+    const k = t.payee || t.description || 'Unknown';
+    const x = g[k] = g[k] || { payee: k, list: [], total: 0, cats: {} };
+    x.list.push(t); x.total += inDisp(-t.amount, t.currency); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
+  }
+  return Object.values(g).map(x => {
+    const cat = Object.entries(x.cats).sort((a, b) => b[1] - a[1])[0][0];
+    return { ...x, cat, mapped: known.has(cat) };
+  }).sort((a, b) => (a.mapped - b.mapped) || b.total - a.total);
+}
+function mapView() {
+  const { sc, label } = mapScope();
+  const groups = mapGroups(), cats = catNames();
+  const open = groups.filter(x => !x.mapped);
+  const row = (x, i) => `<div class="rv maprow"><div class="grow"><b>${esc(x.payee)}</b><br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list.map(t => t.date).sort().at(-1)))}</small></div>
+    <div class="right"><b>${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for ${esc(x.payee)}">${x.mapped ? '' : '<option selected>Choose…</option>'}${cats.map(c => `<option ${x.mapped && c === x.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`;
+  state.mapList = groups;
+  return `${back('budget', 'Budget')}
+    <header class="top"><h1>Where's the money going?</h1></header>
+    <div class="seg">${[['cycle', 'This budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
+    <p class="sm muted">${esc(label)} · money out, by who it was paid to. Pick the budget item for each. The app remembers it for next time.</p>
+    ${open.length ? `<h2 class="sm">Not mapped yet · ${open.length}</h2><div class="card flush">${groups.map((x, i) => x.mapped ? '' : row(x, i)).join('')}</div>` : groups.length ? '<p class="sm green">Everything here is mapped to your budget.</p>' : ''}
+    ${groups.some(x => x.mapped) ? `<h2 class="sm">Mapped · change any</h2><div class="card flush">${groups.map((x, i) => x.mapped ? row(x, i) : '').join('')}</div>` : ''}
+    ${groups.length ? '' : '<p class="empty">No spending in this period yet. Add a statement, screenshot or SMS first.</p>'}`;
+}
+async function mapPayee(x, category) {
+  const kind = kindFor(category, false);
+  for (const t of x.list) if (t.category !== category || t.kind !== kind) await store.update('transactions', t.id, { category, kind });
+  await rememberPayee(x.payee, category, kind);
+}
+async function rememberPayee(payee, category, kind) {
+  if (!payee) return;
+  const ex = state.data.payee_rules.find(r => r.payee === payee);
+  if (ex) { if (ex.category !== category || ex.kind !== kind) await store.update('payee_rules', ex.id, { category, kind }); }
+  else await store.insert('payee_rules', { payee, category, kind });
+}
+const unmappedCount = () => { const k = state.mapScope; state.mapScope = 'cycle'; const n = mapGroups().filter(x => !x.mapped).length; state.mapScope = k; return n; };
+
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
   return [...new Set([...(p?.categories || DEFAULT_CATEGORIES).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
@@ -1299,6 +1354,7 @@ async function saveReview(fd) {
       continue;
     }
     const category = fd[`c${i}`] || t.category;
+    if (category !== t.category && category !== 'Other') await rememberPayee(t.payee, category, kindFor(category, amount > 0));
     await store.insert('transactions', { date, amount, currency: t.currency, payee, category, kind: kindFor(category, amount > 0), description: t.raw || t.description || '', account_id, source: r.source, by_name: state.me.name });
   }
   state.review = null;
@@ -1471,7 +1527,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
     export: () => download(`household-backup-${today()}.json`, JSON.stringify(store.exportAll()), 'application/json'),
@@ -1485,6 +1541,11 @@ app.addEventListener('click', e => {
 app.addEventListener('change', async e => {
   const sug = e.target.closest('form[data-form="bill-suggest"]');
   if (sug && state.importResult && /^b\d+$/.test(e.target.name)) { state.importResult.bills[+e.target.name.slice(1)].pre = e.target.checked; return; }
+  if (e.target.dataset.map !== undefined) {
+    const x = state.mapList?.[+e.target.dataset.map], c = e.target.value;
+    if (x && c && c !== 'Choose…') await act(() => mapPayee(x, c), `${x.payee} → ${c}`);
+    return;
+  }
   const a = e.target.dataset.act;
   const files = [...(e.target.files || [])];
   if (!files.length || !a) return;
