@@ -617,12 +617,30 @@ function billsView() {
   const total = action.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
   return `
     <header class="top"><div><h1>Bills</h1><div class="sm muted">Red ${REMIND_DAYS} days before it's due, until someone taps Account funded</div></div>${curToggle('sm')}</header>
+    ${next30Card()}
     ${action.length ? `<h2 class="red">Fund now · ${F(total)}</h2>${action.map(occCard).join('')}` : ''}
     <div class="row"><h2>Coming up</h2><span class="row gap"><button class="chip" data-act="bill-new">${icon('plus', 14)} Bill</button><button class="chip" data-act="ics">${icon('cal', 14)} Calendar</button></span></div>
     <div class="card flush">${rest.map(occCard).join('') || '<p class="empty pad">No bills yet. Add your bank statements from a computer and repeating bills are suggested here.</p>'}</div>
     <details class="allbills"><summary><h2>All bills (${state.data.bills.length})</h2></summary>
       ${state.data.bills.slice().sort((a, b) => a.name.localeCompare(b.name)).map(b => `<button class="line" data-act="bill-edit" data-id="${b.id}"><span class="grow"><span class="b5">${esc(b.name)}</span>${b.active === false ? ' <span class="pill">paused</span>' : ''}<br><small class="muted">${freqLabel(b)}${acct(b.account_id) ? ` · ${esc(acct(b.account_id).name)}` : ''}</small></span><span class="amt">${b.variable ? '~' : ''}${money(b.amount, b.currency)}</span></button>`).join('') || '<p class="empty">None yet.</p>'}
     </details>`;
+}
+// Everything due in the next 30 days: total, how much each account needs, and a dated list.
+function next30Card() {
+  const end = addDays(today(), 30);
+  const occ = billOccurrences(state.data.bills.filter(b => b.active !== false), state.data.bill_events, today(), { aheadDays: 31, lookbackDays: 0 })
+    .filter(o => o.due_date >= today() && o.due_date <= end && o.state !== 'paid' && o.state !== 'skipped').sort((a, b) => a.due_date.localeCompare(b.due_date));
+  if (!state.data.bills.length) return '';
+  const total = occ.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
+  const byAcct = {};
+  for (const o of occ) { const a = acct(o.bill.account_id); const k = `${a ? a.name : 'Account not set'}|${o.bill.currency}`; const x = byAcct[k] = byAcct[k] || { cur: o.bill.currency, v: 0 }; x.v += Number(o.bill.amount) || 0; }
+  const weeks = [0, 1, 2, 3].map(w => { const f = addDays(today(), w * 7 + (w ? 1 : 0)), t = addDays(today(), w * 7 + 7 + (w === 3 ? 2 : 0)); return { f, t, v: occ.filter(o => o.due_date >= f && o.due_date <= t).reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0) }; });
+  const max = Math.max(1, ...weeks.map(w => w.v));
+  return `<section class="card next30"><div class="row"><h2>Next 30 days</h2><b>${F(total, { decimals: 0 })}</b></div>
+    <p class="xs muted">${occ.length} payment${occ.length === 1 ? '' : 's'} due by ${esc(fmtShort(end))}, from your bills</p>
+    <div class="wk" role="img" aria-label="${esc(weeks.map((w, i) => `Week ${i + 1}: ${fmt(w.v, disp(), { decimals: 0 })}`).join(', '))}">${weeks.map((w, i) => `<span><i style="height:${Math.max(3, (w.v / max) * 44).toFixed(0)}px" title="${esc(fmtShort(w.f))}–${esc(fmtShort(w.t))}: ${esc(fmt(w.v, disp(), { decimals: 0 }))}"></i><small class="xs muted">${i === 0 ? 'This wk' : `Wk ${i + 1}`}</small><small class="xs">${esc(shortAmt(w.v))}</small></span>`).join('')}</div>
+    ${Object.keys(byAcct).length ? `<h3 class="sm">Needed in each account</h3>${Object.entries(byAcct).map(([n, x]) => `<div class="row sm"><span>${esc(n.split('|')[0])}</span><b>${money(x.v, x.cur)}</b></div>`).join('')}` : ''}
+    <details><summary class="sm b">See each payment</summary>${occ.map(o => `<button class="line" data-act="bill-edit" data-id="${o.bill.id}"><span class="grow"><span class="b5">${esc(o.bill.name)}</span><br><small class="muted">${esc(fmtShort(o.due_date))} · in ${o.daysLeft} day${o.daysLeft === 1 ? '' : 's'}${acct(o.bill.account_id) ? ` · ${esc(acct(o.bill.account_id).name)}` : ''}</small></span><span class="amt">${o.bill.variable ? '~' : ''}${money(o.bill.amount, o.bill.currency)}</span></button>`).join('') || '<p class="sm muted">Nothing due.</p>'}</details></section>`;
 }
 function freqLabel(b) {
   if (b.frequency === 'once') return `Once on ${fmtDate(b.start_date)}`;

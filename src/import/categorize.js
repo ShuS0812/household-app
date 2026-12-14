@@ -27,6 +27,7 @@ const RULES = [
 ];
 
 const NICE = [
+  [/PUBLIC BANK BERHAD/, 'Card payment (Public Bank)'], [/FASSPAY/, 'Online payment (Fasspay)'], [/IPAY88/, 'Online payment (iPay88)'],
   [/INF\/INFT\/.*\/SELF/i, 'Own transfer (ICICI)'], [/RDA REMITTANCE|RDA VOSTRO|\bNIUM\b|TRANGLO/i, 'Money from Malaysia'], [/:INT\.PD:/i, 'Interest'],
   [/:INT\.COLL:/i, 'Overdraft interest'], [/:WTAX\.PD:/i, 'Tax on interest'], [/^[SC]GST\d/i, 'Bank GST'], [/PINS (PENDING|CHARGES)|AMC PINS|PENAL CHARGES/i, 'Bank charges'],
   [/FD CLOS|CLOSURE PROCEEDS/i, 'FD closed'], [/BBPS\/VI POSTPAI/i, 'Vi mobile'], [/LIFEINSURA.*LIC|\bLIC\b/i, 'LIC'],
@@ -94,10 +95,12 @@ export function txKey(account, t) {
  * Groups by account + payee; needs 2+ different months with roughly monthly spacing.
  */
 const NACH = /INDIANESIGN|\bNACH\b|ACH\/TP ACH|\bECS\/(?!RTN)/i;
+const GATEWAY = /\b(card payment|online payment|public bank|fasspay|ipay88|billplz|razer|molpay|ghl|revenue monster|senangpay|stripe|paypal|adyen|duitnow qr|mydebit)\b/i;
+const BILLED = /rent|insurance|utilit|subscript|bill|loan|phone|education|school|investment|nach/i;
 export function detectBills(txs, today) {
   const groups = new Map();
   for (const t of txs) {
-    if (t.amount >= 0 || t.kind === 'transfer' || t.kind === 'income' || t.category === 'Cash') continue;
+    if (t.amount >= 0 || t.kind === 'transfer' || t.kind === 'income' || t.category === 'Cash' || t.category === 'Bank charges') continue;
     const k = `${t.account_id || t.acct}|${t.payee}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
@@ -108,11 +111,15 @@ export function detectBills(txs, today) {
     const months = [...new Set(list.map(t => t.date.slice(0, 7)))].sort();
     // NACH / ACH mandates are recurring by definition (Shu: "anything which is NACH is recurring").
     const nach = list.some(t => NACH.test(t.description || '') || t.category === 'NACH auto-debits');
+    // Payment gateways and card acquirers (e.g. "Payment via MyDebit · Public Bank Berhad") are many different shops, not one bill.
+    if (!nach && GATEWAY.test(list[0].payee)) continue;
     if (!nach) {
     if (months.length < 2) continue;
     const amts = list.map(t => -t.amount);
     const stable = (Math.max(...amts) - Math.min(...amts)) / Math.max(...amts) < 0.15;
     if (months.length < 3 && !stable) continue;
+    // Amounts that jump around are only bills for things that are billed (rent, insurance, utilities, loans, subscriptions).
+    if (!stable && !BILLED.test(list[0].category || '')) continue;
     if (months.length < 3 && /Eating out|Groceries|Shopping|Car & transport/.test(list[0].category)) continue;
     if (list.length > months.length * 3) continue; // many per month = shopping, not a bill
     // consecutive months, mostly
