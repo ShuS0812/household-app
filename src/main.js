@@ -111,7 +111,11 @@ function toast(msg) { state.toast = msg; render(); setTimeout(() => { state.toas
 // ---------- money model ----------
 const startDay = () => Number(settings().startDay || 25);
 const cycleAt = (off = 0) => cycleFor(today(), startDay(), state.cycleOffset + off);
-const planFor = start => state.data.budget_plans.find(p => p.cycle_start === start);
+// The plan for a budget month: the one saved for that start date, or (after the start day was changed)
+// the one saved within a few weeks of it.
+const planFor = start => state.data.budget_plans.find(p => p.cycle_start === start)
+  || [...state.data.budget_plans].filter(p => p.cycle_start > addDays(start, -20) && p.cycle_start < addDays(start, 20)).sort((a, b) => b.cycle_start.localeCompare(a.cycle_start))[0];
+const catKey = c => String(c || 'Other').trim().toLowerCase().replace(/\s+/g, ' ');
 const lastPlan = () => [...state.data.budget_plans].sort((a, b) => b.cycle_start.localeCompare(a.cycle_start))[0];
 const spends = () => state.data.transactions.filter(t => t.kind === 'spend' && t.amount < 0);
 const occurrences = opts => billOccurrences(state.data.bills, state.data.bill_events, today(), opts);
@@ -139,16 +143,16 @@ const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
 
 function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
-  const spentBy = {};
+  const spentBy = {}, names = {};
   let spent = 0, income = 0, invested = 0;
   for (const t of state.data.transactions) {
     if (t.date < cyc.start || t.date > cyc.end) continue;
     const v = inDisp(t.amount, t.currency);
-    if (t.kind === 'spend' && v < 0) { const c = t.category || 'Other'; spentBy[c] = (spentBy[c] || 0) - v; spent -= v; }
+    if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) invested -= v;
   }
-  for (const p of paidWithoutTx(cyc.start, cyc.end)) { spentBy[p.category] = (spentBy[p.category] || 0) + p.v; spent += p.v; }
+  for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; names[c] = names[c] || p.category; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
   const occ = billOccurrences(state.data.bills, state.data.bill_events, cyc.start, { aheadDays: 40, lookbackDays: 0 }).filter(o => o.due_date <= cyc.end);
   const billsDue = occ.filter(o => o.state !== 'paid' && o.state !== 'skipped').reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
@@ -156,8 +160,8 @@ function cycleSummary(cyc) {
   const billList = occ.map(o => ({ bill: o.bill, v: inDisp(o.bill.amount, o.bill.currency) }));
   const pc = plan?.currency || 'MYR';
   const planIncome = plan ? convert(plan.income, pc, disp()) : income;
-  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: spentBy[c.name] || 0 }));
-  for (const [name, v] of Object.entries(spentBy)) if (!cats.some(c => c.name === name)) cats.push({ name, limit: 0, spent: v });
+  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: spentBy[catKey(c.name)] || 0 }));
+  for (const [k, v] of Object.entries(spentBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v });
   const planned = cats.reduce((s, c) => s + (c.limit || 0), 0);
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
   return { plan, cats, spent, income, invested, billsDue, billsAll, billList, planIncome, investTarget,
