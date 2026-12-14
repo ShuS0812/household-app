@@ -317,7 +317,7 @@ function budgetView() {
       ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
     </section>
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
-    ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per category. Bills come in from the Bills tab.</p>
+    ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per category. Bills come in from the Bills tab. The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
       <button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button>
       <p class="sm muted">Spent so far: ${F(sum.spent)}</p></section>`}
     <section>
@@ -1109,6 +1109,7 @@ function prefsView() {
   const [a, b] = people();
   const ri = rateInfo();
   return `${back('home', 'Home')}<header class="top"><h1>Settings</h1></header>
+    <p class="xs muted">App version ${typeof __BUILD__ !== 'undefined' ? esc(new Date(__BUILD__).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : 'dev'}</p>
     ${store.kind === 'local' ? `<form class="card" data-form="names"><h2>Who uses this app</h2>
       <div class="pair"><label>Your name<input name="a" value="${esc(a)}"></label><label>Partner's name<input name="b" value="${esc(b)}"></label></div>
       <label>Using the app now as<select name="me">${[a, b].map(n => `<option ${state.me.name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
