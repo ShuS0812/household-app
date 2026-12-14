@@ -999,10 +999,10 @@ function reviewView() {
     <form data-form="review">
       <div class="card flush">
       ${r.items.map((t, i) => `<div class="rv">
-        <label class="ck"><input type="checkbox" name="k${i}" checked aria-label="Include"></label>
+        <label class="ck"><input type="checkbox" name="k${i}" ${t.skip ? '' : 'checked'} aria-label="Include"></label>
         <div class="grow"><input class="inl b" name="p${i}" value="${esc(t.payee)}" aria-label="Name"><input class="inl xs muted" type="date" name="d${i}" value="${esc(t.date)}" aria-label="Date"></div>
         <div class="right"><span class="row gap"><span class="xs muted">${t.amount > 0 ? '+' : ''}${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
-        <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+        <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div>
       </div>`).join('') || '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>'}
       </div>
       ${r.items.length ? `<label class="sm">Paid from<select name="account"><option value="">Not sure</option>${state.data.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -1040,7 +1040,7 @@ function mapView() {
   const groups = mapGroups(), cats = catNames();
   const open = groups.filter(x => !x.mapped);
   const row = (x, i) => `<div class="rv maprow"><div class="grow"><b>${esc(x.payee)}</b><br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list.map(t => t.date).sort().at(-1)))}</small></div>
-    <div class="right"><b>${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for ${esc(x.payee)}">${x.mapped ? '' : '<option selected>Choose…</option>'}${cats.map(c => `<option ${x.mapped && c === x.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`;
+    <div class="right"><b>${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for ${esc(x.payee)}">${x.mapped ? '' : '<option selected>Choose…</option>'}${cats.map(c => `<option ${x.mapped && c === x.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div></div>`;
   state.mapList = groups;
   return `${back('budget', 'Budget')}
     <header class="top"><h1>Where's the money going?</h1></header>
@@ -1049,6 +1049,22 @@ function mapView() {
     ${open.length ? `<h2 class="sm">Not mapped yet · ${open.length}</h2><div class="card flush">${groups.map((x, i) => x.mapped ? '' : row(x, i)).join('')}</div>` : groups.length ? '<p class="sm green">Everything here is mapped to your budget.</p>' : ''}
     ${groups.some(x => x.mapped) ? `<h2 class="sm">Mapped · change any</h2><div class="card flush">${groups.map((x, i) => x.mapped ? row(x, i) : '').join('')}</div>` : ''}
     ${groups.length ? '' : '<p class="empty">No spending in this period yet. Add a statement, screenshot or SMS first.</p>'}`;
+}
+// Add an item to this budget month's plan (copying last month's plan if there isn't one yet).
+function newCategory(onAdded, forWhat) {
+  openDialog(`<h2>New budget item</h2>${forWhat ? `<p class="sm muted">For ${esc(forWhat)}</p>` : ''}
+    <label>Name<input name="n" required placeholder="e.g. Touch 'n Go, Kids' classes" autocomplete="off"></label>
+    <label>Monthly limit (optional)<input name="l" type="number" step="1" inputmode="numeric" placeholder="0"></label>${btns(false)}`,
+  async (_b, fd) => {
+    const name = (fd.n || '').trim(); if (!name) return;
+    const cyc = thisCycle(), ex = planFor(cyc.start), base = ex || lastPlan() || { income: 0, categories: DEFAULT_CATEGORIES, currency: disp(), invest_target: 0 };
+    const cats = [...(base.categories || [])];
+    if (!cats.some(c => c.name.toLowerCase() === name.toLowerCase())) cats.push({ name, limit: Number(fd.l || 0) });
+    if (ex) { ex.categories = cats; await store.update('budget_plans', ex.id, { categories: cats }); }
+    else await store.insert('budget_plans', { cycle_start: cyc.start, income: Number(base.income || 0), currency: base.currency || disp(), invest_target: Number(base.invest_target || 0), categories: cats });
+    await onAdded(cats.find(c => c.name.toLowerCase() === name.toLowerCase()).name);
+    toast(`${name} added to your budget`);
+  });
 }
 async function mapPayee(x, category) {
   const kind = kindFor(category, false);
@@ -1556,7 +1572,23 @@ app.addEventListener('change', async e => {
   if (sug && state.importResult && /^b\d+$/.test(e.target.name)) { state.importResult.bills[+e.target.name.slice(1)].pre = e.target.checked; return; }
   if (e.target.dataset.map !== undefined) {
     const x = state.mapList?.[+e.target.dataset.map], c = e.target.value;
+    if (c === '__new') { render(); return x && newCategory(n => mapPayee(x, n), x.payee); }
     if (x && c && c !== 'Choose…') await act(() => mapPayee(x, c), `${x.payee} → ${c}`);
+    return;
+  }
+  // Review: keep edits in state so a re-render (e.g. after adding a budget item) doesn't lose them.
+  if (e.target.closest('form[data-form="review"]') && state.review) {
+    const m = /^([pdack])(\d+)$/.exec(e.target.name || ''); const t = m && state.review.items[+m[2]];
+    if (t) {
+      const v = e.target.value;
+      if (m[1] === 'p') t.payee = v;
+      else if (m[1] === 'd') t.date = v;
+      else if (m[1] === 'a') t.amount = Math.abs(Number(v) || 0) * (t.amount > 0 ? 1 : -1);
+      else if (m[1] === 'k') t.skip = !e.target.checked;
+      else if (v === '__bill') t.asBill = true;
+      else if (v === '__new') { render(); newCategory(n => { t.asBill = false; t.category = n; render(); }, t.payee); }
+      else { t.asBill = false; t.category = v; }
+    }
     return;
   }
   const a = e.target.dataset.act;
