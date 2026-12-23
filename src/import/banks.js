@@ -32,7 +32,7 @@ export function parseMaybankPdf(lines) {
   const sd = text.match(/(\d{2})\/(\d{2})\/(\d{2})\s*$/m) || text.match(/STATEMENT DATE\D*(\d{2})\/(\d{2})\/(\d{2})/);
   const stYear = sd ? 2000 + +sd[3] : new Date().getFullYear();
   const stMonth = sd ? +sd[2] : 12;
-  const tx = collect(lines, /^\s{2,14}(\d{2})\/(\d{2})\s+(.*?)\s{2,}([\d,]*\.\d{2})([+-])\s+([\d,]+\.\d{2})/, (m, extra) => {
+  const tx = collect(lines, /^\s{2,14}(\d{2})\/(\d{2})\s+(.*?)\s{2,}([\d,]*\.\d{2})([+-])\s+([\d,]*\.\d{2})/, (m, extra) => {
     const mon = +m[2];
     const year = mon > stMonth ? stYear - 1 : stYear; // statement spanning December/January
     const desc = [m[3].trim(), extra].filter(Boolean).join(' | ');

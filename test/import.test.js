@@ -120,3 +120,14 @@ test('ICICI yearly statement: several accounts, wrapped particulars, B/F opening
   assert.equal(r[1].accountName, 'ICICI OD …2222');
   assert.equal(r[1].transactions[0].amount, 2000);
 });
+
+test('Maybank PDF: balance under RM 1 printed without a leading zero', () => {
+  const r = parseStatementLines([
+    'Maybank Islamic Berhad', '                                   STATEMENT DATE :     30/11/25',
+    '    27/11                        TRANSFER FR A/C                                    70.00-                .92',
+    '                                   Safety Driving Cent*',
+  ]);
+  assert.equal(r.transactions.length, 1);
+  assert.equal(r.transactions[0].amount, -70);
+  assert.equal(r.transactions[0].balance, 0.92);
+});
