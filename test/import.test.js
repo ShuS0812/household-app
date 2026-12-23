@@ -131,3 +131,28 @@ test('Maybank PDF: balance under RM 1 printed without a leading zero', () => {
   assert.equal(r.transactions[0].amount, -70);
   assert.equal(r.transactions[0].balance, 0.92);
 });
+
+test('ICICI XLS (internet banking export) reads account number from header rows', () => {
+  const r = parseStatementRows([
+    [null, 'Account Number', null, '055801510543 ( INR )  - X'],
+    [null, 'S No.', 'Value Date', 'Transaction Date', 'Cheque Number', 'Transaction Remarks', 'Withdrawal Amount(INR)', 'Deposit Amount(INR)', 'Balance(INR)'],
+    [null, '1', '01/12/2026', '01/12/2026', null, 'ACH/TP ACH INDIANESIGN/X', '525.00', '0.00', '9444.71'],
+  ]);
+  assert.equal(r.bank, 'ICICI');
+  assert.equal(r.accountNo, '0543');
+  assert.equal(r.transactions[0].amount, -525);
+});
+
+test('screenshot list with "- RM" for money out: unsigned amounts are money in; lost decimal restored; pre-auth skipped', () => {
+  const items = itemsFromText([
+    '28 Nov 2026 THB 684.80SUKHUMVIT CITY MALL*BANGKOK RM 85.15',
+    '27 Nov 2026 THB225.00 7-11 SUKHUMVIT-22 - RM 27.94',
+    '27 Nov 2026 TNG-EWALLET ECOM 2-*KUALA LUMPUR, - RM 200.00',
+    '10 Dec 2026 DUITNOW QR HEXTAR LUCKIN (M) S*QR75798796 - RM 2374',
+    '8 Dec 2026 PRE-AUTH MYDEBIT *PUBLIC BANK BERHAD - RM 15.50',
+  ].join('\n'), '2026-12-23');
+  assert.equal(items.length, 4);
+  assert.equal(items[0].amount, 85.15);
+  assert.equal(items[1].amount, -27.94);
+  assert.equal(items[3].amount, -23.74);
+});

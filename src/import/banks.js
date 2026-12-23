@@ -172,7 +172,7 @@ export function parseIciciRows(rows) {
     if (!m) continue;
     tx.push({ date: `${m[3]}-${m[2]}-${m[1]}`, description: String(r[iRem] || '').trim(), amount: Math.round((num(r[iD]) - num(r[iW])) * 100) / 100, balance: num(r[iB]) });
   }
-  const no = (lines.join('\n').match(/Account no\.?\s*(\d{6,})/i) || [])[1];
+  const no = (rows.slice(0, hi).map(r => (r || []).join(' ')).join('\n').match(/Account (?:no\.?|Number)\s*(\d{6,})/i) || [])[1];
   return { bank: 'ICICI', currency: 'INR', transactions: tx, ...(no ? { accountNo: no.slice(-4) } : {}) };
 }
 

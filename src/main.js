@@ -1055,7 +1055,7 @@ function reviewView() {
       ${r.items.map((t, i) => `<div class="rv">
         <label class="ck"><input type="checkbox" name="k${i}" ${t.skip ? '' : 'checked'} aria-label="Include"></label>
         <div class="grow"><input class="inl b" name="p${i}" value="${esc(t.payee)}" aria-label="Name"><input class="inl xs muted" type="date" name="d${i}" value="${esc(t.date)}" aria-label="Date"></div>
-        <div class="right"><span class="row gap"><span class="xs muted">${t.amount > 0 ? '+' : ''}${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
+        <div class="right"><span class="row gap"><button type="button" class="dc ${t.amount > 0 ? 'cr' : 'db'}" data-act="rvflip" data-i="${i}" title="Tap to switch money in / out">${t.amount > 0 ? 'In' : 'Out'}</button><span class="xs muted">${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
         <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div>
       </div>`).join('') || '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>'}
       </div>
@@ -1610,8 +1610,14 @@ async function readScreenshot(input) {
         }
       } catch (e) { errors.push(`${file.name || `Picture ${n + 1}`}: ${e.message || e}`); }
     }
-    const seen = new Set(state.data.transactions.filter(t => t.amount < 0).map(t => `${(t.payee || '').toLowerCase()}|${Math.abs(t.amount)}`));
-    for (const it of items) it.asBill = billish(it) || seen.has(`${it.payee.toLowerCase()}|${Math.abs(it.amount)}`);
+    // Already in from a statement (same day, same amount, same direction): leave it out.
+    const have = new Set(state.data.transactions.map(t => `${t.date}|${Number(t.amount).toFixed(2)}`));
+    const fresh = items.filter(it => !have.has(`${it.date}|${Number(it.amount).toFixed(2)}`));
+    const already = items.length - fresh.length;
+    items.length = 0; items.push(...fresh);
+    const billNames = state.data.bills.map(b => (b.name || '').toLowerCase()).filter(n => n.length >= 4);
+    for (const it of items) it.asBill = it.amount < 0 && (/Insurance|Subscriptions/.test(it.category) || billNames.some(n => it.payee.toLowerCase().includes(n)));
+    if (already) toast(`${already} already in from your statements, left out`);
     state.busy = null;
     if (errors.length && !items.length) throw new Error(errors.join('; '));
     startReview('screenshot', items, files.map(f => URL.createObjectURL(f)));
@@ -1632,6 +1638,7 @@ app.addEventListener('click', e => {
   }, status === 'funded' ? 'Marked as funded' : 'Marked as paid');
   const H = {
     dismiss: () => { state.error = null; render(); },
+    rvflip: () => { const t = state.review?.items[+el.dataset.i]; if (t) { t.amount = -t.amount; if (t.amount > 0) t.asBill = false; render(); } },
     cur: () => { saveSettings({ display: el.dataset.c }); render(); },
     funded: () => ev('funded'), paid: () => ev('paid'),
     'undo-event': () => act(() => store.remove('bill_events', id)),

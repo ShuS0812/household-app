@@ -76,20 +76,29 @@ export function itemsFromText(text, today) {
 
   // Transaction list: one item per line with a currency amount (bare amounts if none have a currency).
   const withCur = lines.some(l => AMT.test(l) && !SKIP.test(l));
+  // Lists that print "- RM 12.00" for money out (Maybank, CIMB web) show money in with no sign.
+  const signOf = l => { const m = withCur ? l.match(AMT) : l.match(BARE); return m ? (withCur ? m[1] || m[3] : m[1]) || '' : null; };
+  const signs = lines.filter(l => !SKIP.test(l)).map(signOf).filter(x => x !== null);
+  const minusMeansOut = signs.includes('-') && signs.includes('') && !signs.includes('+');
+  // OCR sometimes drops the decimal point ("23.74" read as "2374"); if the other amounts have cents, put it back.
+  const cents = lines.filter(l => (withCur ? AMT : BARE).test(l)).map(l => (l.match(withCur ? AMT : BARE)[withCur ? 4 : 2]).includes('.'));
+  const mostHaveCents = cents.length >= 3 && cents.filter(Boolean).length / cents.length >= 0.8;
   const items = [];
   let date = null, lastText = '';
   for (const l of lines) {
     const d = dateIn(l, today);
     if (d) date = d;
     const m = withCur ? l.match(AMT) : l.match(BARE);
+    if (m && /PRE-?\s?AUTH/i.test(l)) continue; // card hold and its reversal: not a payment
     if (!m || SKIP.test(l)) { const n = cleanName(l); if (n.length >= 3 && /[a-z]{3}/i.test(n) && !NOISE.test(n)) lastText = n; continue; }
-    const raw = withCur ? m[4] : m[2];
-    const amount = Number(raw.replace(/,/g, ''));
+    let raw = (withCur ? m[4] : m[2]).replace(/,/g, '');
+    if (mostHaveCents && !raw.includes('.') && raw.length >= 3) raw = `${raw.slice(0, -2)}.${raw.slice(-2)}`;
+    const amount = Number(raw);
     if (!amount) continue;
     const sign = (withCur ? m[1] || m[3] : m[1]) || '';
     const name = cleanName(l);
     const merchant = name.length >= 3 && /[a-z]{2}/i.test(name) ? name : lastText || 'Unknown';
-    const incoming = sign === '+' || (sign !== '-' && INCOME.test(`${merchant} ${l}`));
+    const incoming = sign === '+' || (sign !== '-' && (minusMeansOut || INCOME.test(`${merchant} ${l}`)));
     items.push({ date: date || today, line: `${merchant} ${l}`, amount: incoming ? amount : -amount, merchant, currency: withCur ? curOf(m[2]) : docCur });
     lastText = '';
   }

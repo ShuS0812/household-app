@@ -352,3 +352,4 @@ label.search input { width: 100%; }
 .next30 .wk i { display: block; width: 100%; max-width: 48px; background: var(--brand); border-radius: 4px 4px 0 0; }
 .next30 h3 { margin: 10px 0 4px; }
 .dc.tr { background: #E8EEFB; color: var(--blue); }
+button.dc { border: 0; cursor: pointer; font-family: inherit; }
