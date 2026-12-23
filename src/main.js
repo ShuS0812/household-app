@@ -1062,7 +1062,7 @@ function reviewView() {
   if (!r) return `${back('add', 'Add')}<p class="empty">Nothing to review.</p>`;
   const cats = catNames();
   return `${back('add', 'Add')}
-    <h1 class="h1b">Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? ([].concat(r.preview || []).length > 1 ? `in your ${[].concat(r.preview).length} screenshots` : 'in your screenshot') : 'in those messages'}</h1>
+    <h1 class="h1b">${!r.items.length && r.existing?.length ? 'Already in the app' : `Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? ([].concat(r.preview || []).length > 1 ? `in your ${[].concat(r.preview).length} screenshots` : 'in your screenshot') : 'in those messages'}`}</h1>
     ${r.preview ? `<div class="row gap top-al"><div class="thumbs">${[].concat(r.preview).map((u, i) => `<img class="thumb" src="${u}" alt="Your screenshot ${i + 1}">`).join('')}</div><div class="sm muted">Read on this device. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
     <form data-form="review">
       <div class="card flush">
@@ -1071,10 +1071,11 @@ function reviewView() {
         <div class="grow"><input class="inl b" name="p${i}" value="${esc(t.payee)}" aria-label="Name"><input class="inl xs muted" type="date" name="d${i}" value="${esc(t.date)}" aria-label="Date"></div>
         <div class="right"><span class="row gap"><button type="button" class="dc ${t.amount > 0 ? 'cr' : 'db'}" data-act="rvflip" data-i="${i}" title="Tap to switch money in / out">${t.amount > 0 ? 'In' : 'Out'}</button><span class="xs muted">${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
         <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div>
-      </div>`).join('') || '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>'}
+      </div>`).join('') || (r.existing?.length ? '<p class="empty pad">Nothing new: everything here is already in the app.</p>' : '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>')}
       </div>
-      ${r.items.length ? `<label class="sm">Paid from<select name="account"><option value="">Not sure</option>${state.data.accounts.map(a => `<option value="${a.id}" ${a.id === (localSettings().lastShotAcct || (r.source === 'screenshot' ? maybankAccount()?.id : '')) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-      <button class="primary wide big-btn">Add ${r.items.length === 1 ? 'it' : `all ${r.items.length}`}</button>` : ''}
+      ${r.existing?.length ? `<p class="sm muted">${r.existing.length} of the payments in ${[].concat(r.preview || []).length > 1 ? 'these screenshots' : 'this screenshot'} are already in the app, so they're not listed again.${r.existing.some(id => !find('transactions', id)?.account_id) ? ' The bank you pick below is set on them too.' : ''}</p>` : ''}
+      ${r.items.length || r.existing?.length ? `<label class="sm">Paid from<select name="account"><option value="">Not sure</option>${state.data.accounts.map(a => `<option value="${a.id}" ${a.id === (localSettings().lastShotAcct || (r.source === 'screenshot' ? maybankAccount()?.id : '')) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      <button class="primary wide big-btn">${r.items.length ? `Add ${r.items.length === 1 ? 'it' : `all ${r.items.length}`}` : 'Save the bank'}</button>` : ''}
     </form>
     <p class="sm muted">Change a category to move an item, or pick "Bill, monthly" to add it to Bills.</p>`;
 }
@@ -1516,7 +1517,9 @@ async function saveReview(fd) {
   const r = state.review;
   const account_id = fd.account || null;
   if (account_id) saveSettings({ lastShotAcct: account_id });
-  let n = 0;
+  let n = 0, fixed = 0;
+  // Payments already in (e.g. an earlier upload without a bank): give them this bank.
+  if (account_id) for (const id of r.existing || []) { const t = find('transactions', id); if (t && !t.account_id) { await store.update('transactions', id, { account_id }); fixed++; } }
   for (const [i, t] of r.items.entries()) {
     if (!fd[`k${i}`]) continue;
     const amount = Math.abs(Number(fd[`a${i}`] || t.amount)) * (t.amount > 0 ? 1 : -1);
@@ -1531,9 +1534,11 @@ async function saveReview(fd) {
     if (category !== t.category && category !== 'Other') await rememberPayee(t.payee, category, kindFor(category, amount > 0));
     await store.insert('transactions', { date, amount, currency: t.currency, payee, category, kind: kindFor(category, amount > 0), description: t.raw || t.description || '', account_id, source: r.source, by_name: state.me.name });
   }
+  const acctName = account_id ? find('accounts', account_id)?.name || 'that bank' : '';
   state.review = null;
-  go('budget');
-  toast(`Added ${n}`);
+  state.mapAcct = account_id ? bankKey(account_id) : state.mapAcct;
+  go(account_id ? 'map' : 'budget');
+  toast([n ? `Added ${n}` : '', fixed ? `${fixed} already in now set to ${acctName}` : ''].filter(Boolean).join(' · ') || 'Nothing new to add');
 }
 
 async function processInbox() {
@@ -1651,16 +1656,17 @@ async function readScreenshot(input) {
       } catch (e) { errors.push(`${file.name || `Picture ${n + 1}`}: ${e.message || e}`); }
     }
     // Already in from a statement (same day, same amount, same direction): leave it out.
-    const have = new Set(state.data.transactions.map(t => `${t.date}|${Number(t.amount).toFixed(2)}`));
+    const have = new Map(state.data.transactions.map(t => [`${t.date}|${Number(t.amount).toFixed(2)}`, t]));
+    const existing = items.map(it => have.get(`${it.date}|${Number(it.amount).toFixed(2)}`)).filter(Boolean);
     const fresh = items.filter(it => !have.has(`${it.date}|${Number(it.amount).toFixed(2)}`));
     const already = items.length - fresh.length;
     items.length = 0; items.push(...fresh);
     const billNames = state.data.bills.map(b => (b.name || '').toLowerCase()).filter(n => n.length >= 4);
     for (const it of items) it.asBill = it.amount < 0 && (/Insurance|Subscriptions/.test(it.category) || billNames.some(n => it.payee.toLowerCase().includes(n)));
-    if (already) toast(`${already} already in from your statements, left out`);
     state.busy = null;
     if (errors.length && !items.length) throw new Error(errors.join('; '));
     startReview('screenshot', items, files.map(f => URL.createObjectURL(f)));
+    state.review.existing = existing.map(t => t.id); render();
     if (errors.length) toast(`Couldn't read ${errors.length} picture${errors.length > 1 ? 's' : ''}`);
   } catch (e) { state.busy = null; state.error = `Couldn't read that picture: ${e.message || e}`; render(); }
 }
