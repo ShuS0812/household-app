@@ -356,3 +356,8 @@ button.dc { border: 0; cursor: pointer; font-family: inherit; }
 .monthnav { align-items: center; margin: 6px 0; }
 .monthnav .grow { text-align: center; font-size: 14px; }
 .monthnav button { min-height: 34px; padding: 4px 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; scrollbar-width: none; }
+.chips .chip { flex: none; cursor: pointer; }
+.chips .chip small { color: var(--muted, #888); font-weight: 500; }
+.chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.chip.on small { color: rgba(255,255,255,.7); }

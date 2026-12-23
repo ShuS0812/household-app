@@ -1078,10 +1078,12 @@ function mapScope() {
 function mapGroups() {
   const { from, to } = mapScope();
   const dir = state.mapDir || 'all';
+  const acct = state.mapAcct && state.data.transactions.some(t => t.date >= from && t.date <= to && (t.account_id || 'none') === state.mapAcct) ? state.mapAcct : 'all';
   const known = new Set(catNames().filter(c => c !== 'Other'));
   const g = {};
   for (const t of state.data.transactions) {
     if (t.date < from || t.date > to || !t.amount) continue;
+    if (acct !== 'all' && (t.account_id || 'none') !== acct) continue;
     const credit = t.amount > 0;
     if ((dir === 'out' && credit) || (dir === 'in' && !credit)) continue;
     const name = t.payee || t.description || 'Unknown';
@@ -1099,6 +1101,13 @@ function mapView() {
   const { sc, label, off = 0 } = mapScope();
   const dir = state.mapDir || 'all';
   const groups = mapGroups(), cats = catNames();
+  // Which bank/account each payment came from, so Shu can map one statement at a time.
+  const { from: f0, to: t0 } = mapScope();
+  const acctCount = {};
+  for (const t of state.data.transactions) if (t.date >= f0 && t.date <= t0 && t.amount) acctCount[t.account_id || 'none'] = (acctCount[t.account_id || 'none'] || 0) + 1;
+  const acctName = id => id === 'none' ? 'No account' : state.data.accounts.find(a => a.id === id)?.name || 'Other account';
+  const acct = state.mapAcct && acctCount[state.mapAcct] ? state.mapAcct : 'all';
+  const acctChips = Object.keys(acctCount).length > 1 ? `<div class="chips" role="group" aria-label="Bank">${[['all', 'All banks', Object.values(acctCount).reduce((a, b) => a + b, 0)], ...Object.entries(acctCount).sort((a, b) => acctName(a[0]).localeCompare(acctName(b[0]))).map(([id, n]) => [id, acctName(id), n])].map(([id, l, n]) => `<button class="chip ${acct === id ? 'on' : ''}" data-act="map-acct" data-s="${esc(id)}">${esc(l)} <small>${n}</small></button>`).join('')}</div>` : '';
   const monthNav = sc === 'cycle' ? `<div class="row gap center monthnav"><button class="sm" data-act="map-month" data-d="-1" aria-label="Earlier budget month">‹ Earlier</button><b class="grow tc">${esc(label)}${off ? '' : ' · this month'}</b><button class="sm" data-act="map-month" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Later budget month">Later ›</button></div>` : '';
   const open = groups.filter(x => !x.mapped);
   const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
@@ -1116,6 +1125,7 @@ function mapView() {
     <header class="top"><h1>Where's the money going?</h1></header>
     <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
     ${monthNav}
+    ${acctChips}
     <div class="seg">${[['all', 'All'], ['out', 'Debits (out)'], ['in', 'Credits (in)']].map(([k, l]) => `<button class="${dir === k ? 'on' : ''}" data-act="map-dir" data-s="${k}">${l}</button>`).join('')}</div>
     <label class="search"><span class="sr">Search</span><input type="search" data-mapsearch placeholder="Search payee, budget item or amount" value="${esc(state.mapQ || '')}" autocomplete="off"></label>
     <p class="sm muted">${esc(label)}. Pick the budget item for each payee; the app remembers it. Tap a payee to change single payments.</p>
@@ -1684,7 +1694,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
