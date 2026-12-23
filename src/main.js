@@ -156,7 +156,7 @@ function cycleSummary(cyc) {
     if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; if (!inIndia) spentMY -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) { invested -= v; if (inIndia) investedInr -= Number(t.amount); else investedMY -= v; }
-    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers') { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
+    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers' && t.category !== HOLD_CAT) { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
   }
   for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; if (p.currency !== 'INR') spentMY += p.v; names[c] = names[c] || p.category; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
@@ -1125,7 +1125,7 @@ function mapGroups() {
     const cur = t.currency || 'MYR';
     const k = `${name}|${credit ? 'in' : 'out'}|${cur}`;
     // Amounts stay in the payment's own currency (ICICI in ₹, Malaysian banks in RM) so they match the statement.
-    const x = g[k] = g[k] || { key: k, payee: name, credit, cur, moved: t.kind === 'transfer', list: [], total: 0, raw: 0, cats: {} };
+    const x = g[k] = g[k] || { key: k, payee: name, credit, cur, moved: t.kind === 'transfer' && t.category !== HOLD_CAT, list: [], total: 0, raw: 0, cats: {} };
     x.list.push(t); x.total += inDisp(Math.abs(t.amount), t.currency); x.raw += Math.abs(t.amount); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
   }
   return Object.values(g).map(x => {
@@ -1147,7 +1147,7 @@ function mapView() {
   const order = ['icici', 'cimb', 'maybank', 'other', 'none'];
   const acctChips = true ? `<div class="chips" role="group" aria-label="Bank">${[['all', 'All banks', Object.values(acctCount).reduce((a, b) => a + b, 0)], ...order.filter(k => acctCount[k] || ['icici', 'cimb', 'maybank'].includes(k)).map(k => [k, bankLabel(k), acctCount[k] || 0])].map(([id, l, n]) => `<button class="chip ${acct === id ? 'on' : ''}" data-act="map-acct" data-s="${esc(id)}">${esc(l)} <small>${n}</small></button>`).join('')}</div>
     ${acctCount.none ? `<div class="card sm row gap"><span class="grow">${acctCount.none} payment${acctCount.none > 1 ? 's have' : ' has'} no bank (from screenshots).</span><button class="sm" data-act="map-none-mbb">Set to Maybank</button></div>` : ''}` : '';
-  const holdsLeft = [...holdPairs(state.data.transactions)].map(id => find('transactions', id)).filter(t => t && t.kind !== 'ignore');
+  const holdsLeft = [...holdPairs(state.data.transactions)].map(id => find('transactions', id)).filter(t => t && t.category !== HOLD_CAT);
   const holdCard = holdsLeft.length ? `<div class="card sm row gap"><span class="grow">${holdsLeft.length} card hold${holdsLeft.length > 1 ? 's' : ''} found (pre-auth and the refund that cancels it). They shouldn't count as spending.</span><button class="sm" data-act="fix-holds">Don't count them</button></div>` : '';
   const dupes = shotDupes();
   const dupeCard = dupes.length ? `<div class="card sm row gap"><span class="grow">${dupes.length} screenshot payment${dupes.length > 1 ? 's were' : ' was'} added twice.</span><button class="sm" data-act="rm-dupes">Remove duplicates</button></div>` : '';
@@ -1373,7 +1373,7 @@ async function setItem(listId, i, patch) {
 }
 
 // Items with "transfer" in the name (e.g. "Transfer to India") are money moved, not spent.
-const kindFor = (cat, incoming) => cat === HOLD_CAT ? 'ignore' : cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
+const kindFor = (cat, incoming) => cat === HOLD_CAT ? 'transfer' : cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
 
 function txDialog(t = {}) {
   const out = t.amount === undefined ? true : t.amount < 0;
@@ -1602,7 +1602,7 @@ async function importStatements(files) {
   }
   // Card holds and their refunds don't count anywhere.
   const holds = holdPairs(fresh, (t, i) => i);
-  fresh.forEach((t, i) => { if (holds.has(i)) Object.assign(t, { category: HOLD_CAT, kind: 'ignore' }); });
+  fresh.forEach((t, i) => { if (holds.has(i)) Object.assign(t, { category: HOLD_CAT, kind: 'transfer' }); });
   state.busy = `Saving ${fresh.length} transactions…`; render();
   await store.insertMany('transactions', fresh);
   const existing = new Set(state.data.bills.map(b => b.name.toLowerCase()));
@@ -1748,7 +1748,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'fix-holds': () => { const ids = [...holdPairs(state.data.transactions)]; act(async () => { for (const id of ids) { const t = find('transactions', id); if (t && t.kind !== 'ignore') await store.update('transactions', id, { category: HOLD_CAT, kind: 'ignore' }); } }, 'Holds no longer counted'); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'fix-holds': () => { const ids = [...holdPairs(state.data.transactions)]; act(async () => { for (const id of ids) { const t = find('transactions', id); if (t && t.category !== HOLD_CAT) await store.update('transactions', id, { category: HOLD_CAT, kind: 'transfer' }); } }, 'Holds no longer counted'); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
     'cat-clear': () => { state.mapCat = null; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; if (state.mapCat) { state.mapClosed = state.mapClosed || new Set(); state.mapClosed.has(k) ? state.mapClosed.delete(k) : state.mapClosed.add(k); return render(); } state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),

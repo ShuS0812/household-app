@@ -144,7 +144,7 @@ export function detectBills(txs, today) {
   return out.sort((a, b) => (b.nach ? 1 : 0) - (a.nach ? 1 : 0) || b.months - a.months || b.amount - a.amount);
 }
 
-/** Card holds: a pre-auth debit that gets refunded (same account, same amount, within 7 days) is not spending.
+/** Card holds (saved as kind 'transfer' + category HOLD_CAT, so they never count): a pre-auth debit that gets refunded (same account, same amount, within 7 days) is not spending.
  * Returns the set of ids/indexes of both sides. A pre-auth with no refund is the real charge and stays. */
 export const HOLD_CAT = 'Hold (not counted)';
 const PREAUTH = /PRE-?\s?AUTH|PREAUTH/i;
