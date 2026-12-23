@@ -86,10 +86,15 @@ export class SupabaseStore {
     const m = members.find(x => x.email?.toLowerCase() === email?.toLowerCase());
     return { email, name: m?.display_name || email?.split('@')[0] || 'Me', sms_token: m?.sms_token || null };
   }
+  // Supabase returns at most 1,000 rows per request, so read big tables (transactions) in pages.
   async list(t) {
-    const { data, error } = await this.client.from(t).select('*');
-    if (error) throw error;
-    return data;
+    const out = [], size = 1000;
+    for (let from = 0; ; from += size) {
+      const { data, error } = await this.client.from(t).select('*').order('id').range(from, from + size - 1);
+      if (error) throw error;
+      out.push(...data);
+      if (data.length < size) return out;
+    }
   }
   async insert(t, row) {
     const { data, error } = await this.client.from(t).insert(row).select().single();

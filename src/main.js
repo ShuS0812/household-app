@@ -1079,6 +1079,15 @@ function reviewView() {
     </form>
     <p class="sm muted">Change a category to move an item, or pick "Bill, monthly" to add it to Bills.</p>`;
 }
+// Screenshot payments added twice (same day, payee and amount): keep the first, offer to remove the rest.
+function shotDupes() {
+  const seen = new Map(), extra = [];
+  for (const t of [...state.data.transactions].filter(t => t.source === 'screenshot').sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))) {
+    const k = `${t.date}|${Number(t.amount).toFixed(2)}|${(t.payee || '').toLowerCase()}`;
+    if (seen.has(k)) extra.push(t); else seen.set(k, t);
+  }
+  return extra;
+}
 // ---------- Map spending to budget ----------
 // Shu's three banks. Every account (ICICI NRE/NRO/OD, CIMB savings/card, Maybank) rolls up to one of them.
 const BANKS = [['icici', 'ICICI', /icici/i], ['cimb', 'CIMB', /cimb/i], ['maybank', 'Maybank', /maybank|mbb/i]];
@@ -1135,6 +1144,8 @@ function mapView() {
   const order = ['icici', 'cimb', 'maybank', 'other', 'none'];
   const acctChips = true ? `<div class="chips" role="group" aria-label="Bank">${[['all', 'All banks', Object.values(acctCount).reduce((a, b) => a + b, 0)], ...order.filter(k => acctCount[k] || ['icici', 'cimb', 'maybank'].includes(k)).map(k => [k, bankLabel(k), acctCount[k] || 0])].map(([id, l, n]) => `<button class="chip ${acct === id ? 'on' : ''}" data-act="map-acct" data-s="${esc(id)}">${esc(l)} <small>${n}</small></button>`).join('')}</div>
     ${acctCount.none ? `<div class="card sm row gap"><span class="grow">${acctCount.none} payment${acctCount.none > 1 ? 's have' : ' has'} no bank (from screenshots).</span><button class="sm" data-act="map-none-mbb">Set to Maybank</button></div>` : ''}` : '';
+  const dupes = shotDupes();
+  const dupeCard = dupes.length ? `<div class="card sm row gap"><span class="grow">${dupes.length} screenshot payment${dupes.length > 1 ? 's were' : ' was'} added twice.</span><button class="sm" data-act="rm-dupes">Remove duplicates</button></div>` : '';
   const monthNav = sc === 'cycle' ? `<div class="row gap center monthnav"><button class="sm" data-act="map-month" data-d="-1" aria-label="Earlier budget month">‹ Earlier</button><b class="grow tc">${esc(label)}${off ? '' : ' · this month'}</b><button class="sm" data-act="map-month" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Later budget month">Later ›</button></div>` : '';
   const open = groups.filter(x => !x.mapped);
   const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
@@ -1151,6 +1162,7 @@ function mapView() {
   return `${back('budget', 'Budget')}
     <header class="top"><h1>Where's the money going?</h1></header>
     <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
+    ${dupeCard}
     ${monthNav}
     ${acctChips}
     <div class="seg">${[['all', 'All'], ['out', 'Debits (out)'], ['in', 'Credits (in)']].map(([k, l]) => `<button class="${dir === k ? 'on' : ''}" data-act="map-dir" data-s="${k}">${l}</button>`).join('')}</div>
@@ -1727,7 +1739,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
