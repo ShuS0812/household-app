@@ -249,6 +249,7 @@ function render() {
     ${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ''}
     ${v === 'home' ? `<a class="fab" href="#add" aria-label="Add">${icon('plus', 26)}</a>` : ''}
     ${noTabs ? '' : `<nav class="tabs">${TABS.map(([id, label, ic]) => `<a href="#${id}" class="${active === id ? 'on' : ''}" ${active === id ? 'aria-current="page"' : ''}><span class="ic">${icon(ic, 24)}${id === 'bills' && badge ? `<b class="badge">${badge}</b>` : ''}</span>${label}</a>`).join('')}</nav>`}`;
+  enhanceCatSelects();
   if (v === 'map') { filterMap(); if (typing) { const i = app.querySelector('[data-mapsearch]'); i?.focus(); i?.setSelectionRange?.(i.value.length, i.value.length); } }
 }
 app.addEventListener('input', e => { if (e.target.hasAttribute?.('data-mapsearch')) { state.mapQ = e.target.value; filterMap(); } });
@@ -1254,6 +1255,49 @@ function prefsView() {
 }
 
 // ---------- dialogs ----------
+// Budget-item dropdowns (Map and screenshot review): a searchable, A–Z picker instead of the long native list.
+// The original <select> stays (hidden) so the existing change handlers keep working.
+function enhanceCatSelects() {
+  for (const sel of app.querySelectorAll('select[data-map], select[data-maptx], form[data-form="review"] select[name^="c"]')) {
+    sel.hidden = true;
+    const opt = sel.selectedOptions[0];
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = `pickbtn ${sel.classList.contains('unmapped') ? 'unmapped' : ''}`;
+    b.textContent = `${opt ? opt.textContent : 'Choose…'} ▾`;
+    b.setAttribute('aria-label', sel.getAttribute('aria-label') || 'Budget item');
+    b.addEventListener('click', e => { e.stopPropagation(); catPicker(sel); });
+    sel.after(b);
+  }
+}
+function catPicker(sel) {
+  const opts = [...sel.options].map(o => ({ v: o.value, t: o.textContent })).filter(o => o.t !== 'Choose…');
+  const special = opts.filter(o => o.v.startsWith('__')), items = opts.filter(o => !o.v.startsWith('__')).sort((a, b) => a.t.localeCompare(b.t, undefined, { sensitivity: 'base' }));
+  const cur = sel.value;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'picker';
+  const btn = o => `<button type="button" class="pickopt ${o.v === cur && cur !== 'Choose…' ? 'on' : ''}" data-v="${esc(o.v)}">${esc(o.t)}</button>`;
+  dlg.innerHTML = `<div class="dlg"><div class="row"><h2 class="grow">Budget item</h2><button type="button" class="link" data-x>Close</button></div>
+    <input type="search" placeholder="Search budget items" autocomplete="off" aria-label="Search budget items">
+    <div class="picklist">${special.filter(o => o.v === '__bill').map(btn).join('')}${items.map(btn).join('')}<p class="sm muted pad none" hidden>No match.</p>${special.filter(o => o.v === '__new').map(btn).join('')}</div></div>`;
+  document.body.appendChild(dlg);
+  const q = dlg.querySelector('input');
+  q.addEventListener('input', () => {
+    const k = q.value.trim().toLowerCase(); let n = 0;
+    for (const b of dlg.querySelectorAll('.pickopt')) { const show = b.dataset.v.startsWith('__') || b.textContent.toLowerCase().includes(k); b.hidden = !show; if (show && !b.dataset.v.startsWith('__')) n++; }
+    dlg.querySelector('.none').hidden = n > 0;
+  });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); dlg.querySelector('.pickopt:not([hidden]):not([data-v^="__"])')?.click(); } });
+  dlg.addEventListener('click', e => {
+    if (e.target === dlg || e.target.closest('[data-x]')) return dlg.close();
+    const o = e.target.closest('.pickopt'); if (!o) return;
+    dlg.close();
+    sel.value = o.dataset.v;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  if (!matchMedia('(pointer: coarse)').matches) q.focus(); // don't pop the phone keyboard straight away
+}
 function openDialog(html, onSubmit) {
   const dlg = document.createElement('dialog');
   dlg.innerHTML = `<form method="dialog" class="dlg">${html}</form>`;

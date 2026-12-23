@@ -363,3 +363,14 @@ button.dc { border: 0; cursor: pointer; font-family: inherit; }
 .chip.on small { color: rgba(255,255,255,.7); }
 .cat.tap { cursor: pointer; border-radius: 10px; margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
 .cat.tap:hover { background: rgba(0,0,0,.03); }
+.pickbtn { font: inherit; font-size: 12px; font-weight: 600; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; min-height: 30px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--ink); }
+.pickbtn.unmapped { color: var(--coral-ink, #B23A1E); border-color: currentColor; }
+dialog.picker .dlg { display: flex; flex-direction: column; gap: 10px; max-height: 80vh; }
+dialog.picker input[type=search] { width: 100%; }
+.picklist { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 120px; }
+.pickopt { text-align: left; font: inherit; background: none; border: 0; border-radius: 8px; padding: 10px 12px; cursor: pointer; color: var(--ink); }
+.pickopt:hover, .pickopt.on { background: rgba(0,0,0,.05); }
+.pickopt.on { font-weight: 700; }
+.pickopt[data-v="__new"] { color: var(--brand, #1F5C4D); font-weight: 600; border-top: 1px solid var(--line); border-radius: 0; }
+.pickopt[hidden], .picklist [hidden] { display: none !important; }
+.pickopt { justify-content: flex-start; text-align: left !important; display: flex; }
