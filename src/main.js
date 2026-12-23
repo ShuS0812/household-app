@@ -1121,9 +1121,11 @@ function mapGroups() {
     const credit = t.amount > 0;
     if ((dir === 'out' && credit) || (dir === 'in' && !credit)) continue;
     const name = t.payee || t.description || 'Unknown';
-    const k = `${name}|${credit ? 'in' : 'out'}`;
-    const x = g[k] = g[k] || { key: k, payee: name, credit, moved: t.kind === 'transfer', list: [], total: 0, cats: {} };
-    x.list.push(t); x.total += inDisp(Math.abs(t.amount), t.currency); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
+    const cur = t.currency || 'MYR';
+    const k = `${name}|${credit ? 'in' : 'out'}|${cur}`;
+    // Amounts stay in the payment's own currency (ICICI in ₹, Malaysian banks in RM) so they match the statement.
+    const x = g[k] = g[k] || { key: k, payee: name, credit, cur, moved: t.kind === 'transfer', list: [], total: 0, raw: 0, cats: {} };
+    x.list.push(t); x.total += inDisp(Math.abs(t.amount), t.currency); x.raw += Math.abs(t.amount); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
   }
   return Object.values(g).map(x => {
     const cat = Object.entries(x.cats).sort((a, b) => b[1] - a[1])[0][0];
@@ -1152,9 +1154,9 @@ function mapView() {
   const tag = (credit, moved) => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>${moved ? ' <span class="dc tr">Transfer</span>' : ''}`;
   const row = (x, i) => {
     const isOpen = state.mapOpen?.has(x.key);
-    return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.total)}`.toLowerCase())}">
+    return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.raw)} ${Math.round(x.total)}`.toLowerCase())}">
     <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit, x.moved)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
-    <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
+    <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${esc(fmt(x.raw, x.cur, { decimals: 0 }))}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
     ${isOpen ? `<div class="mapitems">${x.list.map(t => `<div class="row sm"><span class="grow">${esc(fmtShort(t.date))} · <span class="${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount), t.currency))}</span>${t.description && t.description !== x.payee ? `<br><small class="muted">${esc(t.description.slice(0, 80))}</small>` : ''}</span>
       <select class="inl xs" data-maptx="${t.id}" aria-label="Budget item for this one">${opts(t.category || 'Other', false)}</select></div>`).join('')}<p class="xs muted">Changing one here only moves that payment. The dropdown above moves them all and is remembered.</p></div>` : ''}</div>`;
   };
