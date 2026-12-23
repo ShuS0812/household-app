@@ -165,7 +165,8 @@ function cycleSummary(cyc) {
   const planned = cats.reduce((s, c) => s + (c.limit || 0), 0);
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
   return { plan, cats, spent, income, invested, billsDue, billsAll, billList, planIncome, investTarget,
-    left: planIncome - spent - billsDue, unplanned: planIncome - billsAll - planned - investTarget };
+    // Shu: the budget is planned vs actually paid. Bills are paid out of the planned items, so pending bills aren't subtracted.
+    left: planIncome - spent - invested, unplanned: planIncome - planned - investTarget };
 }
 const thisCycle = () => cycleFor(today(), startDay());
 
@@ -273,8 +274,8 @@ function homeView() {
     <a class="card link-card" href="#budget">
       <div class="row sm muted"><span>Left this month</span><span>${daysToPay} day${daysToPay === 1 ? '' : 's'} to payday</span></div>
       ${sum.plan ? `<div class="big">${F(sum.left, { decimals: 0 })} <span class="muted md">of ${F(sum.planIncome, { decimals: 0 })}</span></div>
-      <div class="stack"><i style="width:${pct(sum.billsAll, sum.planIncome)}%;background:var(--slate)"></i><i style="width:${pct(sum.spent, sum.planIncome)}%;background:var(--brand)"></i></div>
-      <div class="row sm muted wrap"><span>Bills ${F(sum.billsAll, { decimals: 0 })}</span><span>Spent ${F(sum.spent, { decimals: 0 })}</span><span class="${sum.left < 0 ? 'red' : 'green'} b">${sum.left < 0 ? 'Over plan' : 'On track'}</span></div>`
+      <div class="stack"><i style="width:${pct(sum.spent, sum.planIncome)}%;background:var(--brand)"></i><i style="width:${pct(sum.invested, sum.planIncome)}%;background:var(--blue)"></i></div>
+      <div class="row sm muted wrap"><span>Spent ${F(sum.spent, { decimals: 0 })}</span><span>Invested ${F(sum.invested, { decimals: 0 })}</span><span class="${sum.left < 0 ? 'red' : 'green'} b">${sum.left < 0 ? 'Over plan' : 'On track'}</span></div>`
       : `<div class="big">Plan this month</div><div class="sm muted">Spent so far ${F(sum.spent, { decimals: 0 })}. Set income and limits to see what's left.</div>`}
     </a>
     <a class="card dark row" href="#invest">
@@ -310,7 +311,7 @@ function budgetView() {
       ${perDay !== null ? `<div class="sm dim">About ${F(perDay, { decimals: 0 })} a day for the next ${daysLeft} days</div>` : ''}
       <div class="tri">
         <div><small>Income</small><b>${F(sum.planIncome, { decimals: 0 })}</b></div>
-        <div><small>Bills due</small><b>${F(sum.billsDue, { decimals: 0 })}</b></div>
+        <div><small>Invested</small><b>${F(sum.invested, { decimals: 0 })}</b></div>
         <div><small>Spent</small><b>${F(sum.spent, { decimals: 0 })}</b></div>
       </div>
     </section>
@@ -325,7 +326,7 @@ function budgetView() {
       ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
     </section>
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
-    ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per category. Bills come in from the Bills tab. The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
+    ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per item, bills included (rent, car EMI…). The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
       <button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button>
       <p class="sm muted">Spent so far: ${F(sum.spent)}</p></section>`}
     <section>
@@ -336,38 +337,18 @@ function budgetView() {
 }
 
 // Plan ledger: income minus everything given a job (bills, budget items, investing) = not planned yet.
-// A bill and a budget item for the same thing (e.g. Rent) count once: the item only adds what's above its bills.
-function billMatchesItem(b, item) {
-  const n = (item || '').trim().toLowerCase(), bn = (b.name || '').trim().toLowerCase(), bc = billCat(b).toLowerCase();
-  if (!n) return false;
-  if (bc === n || bn === n) return true;
-  const w = x => x.split(/[^a-z0-9]+/).filter(t => t.length >= 3);
-  return w(n).some(t => w(bn).includes(t) || w(bc).includes(t));
-}
-function itemsBeyondBills(items, billList) {
-  const used = new Set(); let total = 0; const overlaps = [];
-  for (const it of items) {
-    const lim = Number(it.limit) || 0; if (!it.name) continue;
-    const mine = billList.filter((x, i) => !used.has(i) && billMatchesItem(x.bill, it.name) && used.add(i));
-    const covered = mine.reduce((s, x) => s + x.v, 0);
-    if (covered && lim) overlaps.push(it.name);
-    total += Math.max(0, lim - covered);
-  }
-  return { total, overlaps };
-}
-function ledgerLines({ income, bills, cats, invest, overlaps = [] }) {
-  const left = income - bills - cats - invest;
+function ledgerLines({ income, cats, invest }) {
+  const left = income - cats - invest;
   return { left, html: `<div class="ledger">
     <div class="row"><span>Income</span><b>${F(income, { decimals: 0 })}</b></div>
-    <div class="row muted"><span>− Bills this month</span><span>${F(bills, { decimals: 0 })}</span></div>
-    <div class="row muted"><span>− Budget items${overlaps.length ? '*' : ''}</span><span>${F(cats, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Budget items</span><span>${F(cats, { decimals: 0 })}</span></div>
     <div class="row muted"><span>− Investing</span><span>${F(invest, { decimals: 0 })}</span></div>
     <div class="row total ${left < 0 ? 'red' : left > 0 ? 'amber' : 'green'}"><span>${left < 0 ? 'Planned more than income' : left > 0 ? 'Not planned yet' : 'All of it is planned'}</span><b>${F(Math.abs(left), { decimals: 0 })}</b></div>
-  </div>${overlaps.length ? `<p class="xs muted">* ${esc(overlaps.join(', '))}: the bill already covers it, so only the amount above the bill is counted.</p>` : ''}` };
+  </div>` };
 }
 function ledgerCard(sum) {
-  const { total: cats, overlaps } = itemsBeyondBills(sum.cats, sum.billList);
-  const { left, html } = ledgerLines({ income: sum.planIncome, bills: sum.billsAll, cats, invest: sum.investTarget, overlaps });
+  const cats = (sum.plan?.categories || []).reduce((s, c) => s + convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp()), 0);
+  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget });
   return `<section class="card"><div class="row"><h2>Plan ledger</h2><button class="link b" data-act="plan">${left > 0 ? 'Plan the rest' : 'Edit plan'}</button></div>${html}
     ${left > 0 ? '<p class="xs muted">Give it a job: add to a budget item, raise investing, or add a "Savings" item.</p>' : left < 0 ? '<p class="xs muted">Lower some limits or the investing goal so the plan fits your income.</p>' : ''}</section>`;
 }
@@ -1421,11 +1402,10 @@ function planDialog() {
   const ex = planFor(cyc.start);
   const base = ex || lastPlan() || { income: '', categories: DEFAULT_CATEGORIES, currency: disp() };
   const rows = [...base.categories, { name: '', limit: '' }, { name: '', limit: '' }];
-  const { billsAll: billsDisp, billList } = cycleSummary(cyc);
   const dlg = openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
     <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
     <label>Invest each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="SIPs, PPF, Public Gold, Moomoo…"></label>
-    <p class="sm muted">Monthly limit per category. Bills count separately. Clear a name to remove it.</p>
+    <p class="sm muted">Monthly limit per item, including bills like rent and car EMI: the budget compares this plan with what was actually paid. Clear a name to remove it.</p>
     ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${esc(c.limit)}" placeholder="Limit" aria-label="Limit"></div>`).join('')}
     <div class="planledger" aria-live="polite"></div>
     ${btns(false)}`,
@@ -1439,8 +1419,8 @@ function planDialog() {
   const upd = () => {
     const fd = Object.fromEntries(new FormData(form)), cur = fd.currency || disp();
     const toDisp = v => convert(Number(v || 0), cur, disp());
-    const { total: cats, overlaps } = itemsBeyondBills(rows.map((_, i) => ({ name: (fd[`n${i}`] || '').trim(), limit: toDisp(fd[`l${i}`]) })), billList);
-    box.innerHTML = ledgerLines({ income: toDisp(fd.income), bills: billsDisp, cats, invest: toDisp(fd.invest_target), overlaps }).html;
+    const cats = rows.reduce((s, _, i) => s + ((fd[`n${i}`] || '').trim() ? toDisp(fd[`l${i}`]) : 0), 0);
+    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(fd.invest_target) }).html;
   };
   form.addEventListener('input', upd); upd();
 }
