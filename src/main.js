@@ -289,7 +289,8 @@ function homeView() {
       : `<div class="big">Plan this month</div><div class="sm muted">Spent so far ${F(sum.spent, { decimals: 0 })}. Set income and limits to see what's left.</div>`}
     </a>
     <a class="card dark row" href="#invest">
-      <div><div class="sm dim">Investments</div><div class="big2">${F(inv.total, { decimals: 0 })}</div></div>
+      <div><div class="sm dim">Investments${inv.fam.length ? ' · with family' : ''}</div><div class="big2">${F(inv.total, { decimals: 0 })}</div>
+      ${inv.fam.length ? `<div class="xs dim">${esc(inv.main || 'Yours')} ${F(inv.own, { decimals: 0 })} · ${inv.fam.map(([o, v]) => `${esc(o)} ${F(v, { decimals: 0 })}`).join(' · ')}</div>` : ''}</div>
       <div class="right"><div class="${inv.change >= 0 ? 'mint' : 'salmon'} b">${F(inv.change, { sign: true, decimals: 0 })}</div><div class="sm dim">since last update</div></div>
     </a>
     <section>
@@ -648,15 +649,21 @@ const INV_TYPES = ['EPF', 'ASB / ASNB', 'Stocks (Malaysia)', 'Stocks & ETFs (US)
 const INV_COLORS = ['#1F5C4D', '#2F6BD8', '#C98A00', '#8A93A6', '#D9472B', '#6A4FB3', '#2B8A9E', '#B08D2E', '#5E6661', '#A9AFAB'];
 const invColor = k => INV_COLORS[Math.max(0, INV_TYPES.indexOf(k))];
 // Your own investments only: Tripti/Ryka rows from the sheet are shown as Family on Invest and left out of the total.
-function myInvestments() {
+function invSplit() {
   const all = state.data.investments;
   const main = mainOwner(all.filter(i => i.sheet_key));
-  return all.filter(i => !i.sheet_key || (i.owner ?? '') === main);
+  const isMain = i => !i.sheet_key || (i.owner ?? '') === main;
+  const fam = {};
+  for (const i of all) if (!isMain(i)) fam[i.owner || 'Family'] = (fam[i.owner || 'Family'] || 0) + inDisp(i.value, i.currency);
+  return { main, mine: all.filter(isMain), fam: Object.entries(fam).sort((a, b) => b[1] - a[1]) };
 }
+// Home shows the household total (yours + family) and calls out the family part.
 function investTotals() {
-  let total = 0, prev = 0;
-  for (const i of myInvestments()) { total += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
-  return { total, change: total - prev };
+  const { main, mine, fam } = invSplit();
+  let own = 0, prev = 0;
+  for (const i of mine) { own += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
+  const famTotal = fam.reduce((s, [, v]) => s + v, 0);
+  return { total: own + famTotal, own, main, fam, change: own - prev };
 }
 // ---------- Google Sheet + Gmail reminders ----------
 // The sheet link is kept in the shared data (a 'setting' row in suggestions) so every phone and browser has it.
@@ -807,6 +814,7 @@ function investView() {
       <div class="sm dim">Total value${main ? ` · ${esc(main)}` : ''}</div>
       <div class="huge">${F(total, { decimals: 0 })}</div>
       ${disp() !== 'INR' ? `<div class="sm dim">${esc(fmt(totalInr, 'INR', { decimals: 0 }))}</div>` : ''}
+      ${family.length ? (() => { const fs = invSplit().fam, ft = fs.reduce((a, [, v]) => a + v, 0); return `<div class="sm dim famline">With family <b>${F(total + ft, { decimals: 0 })}</b> · ${fs.map(([o, v]) => `${esc(o)} ${F(v, { decimals: 0 })}`).join(' · ')} <span class="xs">(not in your total)</span></div>`; })() : ''}
       ${cost ? `<div class="invstats"><span><small class="dim">Put in</small><b>${esc(shortAmt(cost))}</b></span><span><small class="dim">Gain</small><b class="${gain >= 0 ? 'mint' : 'salmon'}">${esc(shortAmt(gain))} (${pctTxt(gainPct)})</b></span></div>` : ''}
       ${series.length > 1 ? spark(series) : ''}
       <div class="xs dim">${sheetLinked() ? (sheetConf().at ? `From your Google Sheet · read ${esc(new Date(sheetConf().at).toLocaleString('en-MY', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}${series.length < 2 ? ' · the trend line starts after the next refresh' : ''}` : 'Tap ↻ to read your Google Sheet') : `<a href="#prefs" class="dim">Link your Google Sheet</a> to read investments from it`}</div>
