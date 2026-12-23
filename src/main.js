@@ -2,7 +2,7 @@ import './styles.css';
 import { createStore } from './store.js';
 import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonths, dueDates, addDays, REMIND_DAYS } from './logic.js';
 import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
-import { classify, txKey, detectBills } from './import/categorize.js';
+import { classify, txKey, detectBills, holdPairs, HOLD_CAT } from './import/categorize.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
@@ -1147,6 +1147,8 @@ function mapView() {
   const order = ['icici', 'cimb', 'maybank', 'other', 'none'];
   const acctChips = true ? `<div class="chips" role="group" aria-label="Bank">${[['all', 'All banks', Object.values(acctCount).reduce((a, b) => a + b, 0)], ...order.filter(k => acctCount[k] || ['icici', 'cimb', 'maybank'].includes(k)).map(k => [k, bankLabel(k), acctCount[k] || 0])].map(([id, l, n]) => `<button class="chip ${acct === id ? 'on' : ''}" data-act="map-acct" data-s="${esc(id)}">${esc(l)} <small>${n}</small></button>`).join('')}</div>
     ${acctCount.none ? `<div class="card sm row gap"><span class="grow">${acctCount.none} payment${acctCount.none > 1 ? 's have' : ' has'} no bank (from screenshots).</span><button class="sm" data-act="map-none-mbb">Set to Maybank</button></div>` : ''}` : '';
+  const holdsLeft = [...holdPairs(state.data.transactions)].map(id => find('transactions', id)).filter(t => t && t.kind !== 'ignore');
+  const holdCard = holdsLeft.length ? `<div class="card sm row gap"><span class="grow">${holdsLeft.length} card hold${holdsLeft.length > 1 ? 's' : ''} found (pre-auth and the refund that cancels it). They shouldn't count as spending.</span><button class="sm" data-act="fix-holds">Don't count them</button></div>` : '';
   const dupes = shotDupes();
   const dupeCard = dupes.length ? `<div class="card sm row gap"><span class="grow">${dupes.length} screenshot payment${dupes.length > 1 ? 's were' : ' was'} added twice.</span><button class="sm" data-act="rm-dupes">Remove duplicates</button></div>` : '';
   const monthNav = sc === 'cycle' ? `<div class="row gap center monthnav"><button class="sm" data-act="map-month" data-d="-1" aria-label="Earlier budget month">‹ Earlier</button><b class="grow tc">${esc(label)}${off ? '' : ' · this month'}</b><button class="sm" data-act="map-month" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Later budget month">Later ›</button></div>` : '';
@@ -1166,7 +1168,7 @@ function mapView() {
     <header class="top"><h1>${state.mapCat ? esc(state.mapCat) : "Where's the money going?"}</h1></header>
     ${state.mapCat ? `<div class="card sm row gap"><span class="grow">Every payment filed under <b>${esc(state.mapCat)}</b> in ${esc(label)}. Change any payment's item below and it moves out of this list.</span><button class="sm" data-act="cat-clear">Show all</button></div>` : ''}
     <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
-    ${dupeCard}
+    ${holdCard}${dupeCard}
     ${monthNav}
     ${acctChips}
     <div class="seg">${[['all', 'All'], ['out', 'Debits (out)'], ['in', 'Credits (in)']].map(([k, l]) => `<button class="${dir === k ? 'on' : ''}" data-act="map-dir" data-s="${k}">${l}</button>`).join('')}</div>
@@ -1204,7 +1206,7 @@ async function mapPayee(x, category) {
   await rememberPayee(x.payee, category, kind);
 }
 async function rememberPayee(payee, category, kind) {
-  if (!payee) return;
+  if (!payee || category === HOLD_CAT) return; // a hold is a one-off, not a rule for the payee
   const ex = state.data.payee_rules.find(r => r.payee === payee);
   if (ex) { if (ex.category !== category || ex.kind !== kind) await store.update('payee_rules', ex.id, { category, kind }); }
   else await store.insert('payee_rules', { payee, category, kind });
@@ -1213,7 +1215,7 @@ const unmappedCount = () => { const k = state.mapScope, o = state.mapOff; state.
 
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
-  return [...new Set([...planItems(p).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
+  return [...new Set([...planItems(p).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', HOLD_CAT, 'Other'])];
 }
 
 // ---------- Settings ----------
@@ -1371,7 +1373,7 @@ async function setItem(listId, i, patch) {
 }
 
 // Items with "transfer" in the name (e.g. "Transfer to India") are money moved, not spent.
-const kindFor = (cat, incoming) => cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
+const kindFor = (cat, incoming) => cat === HOLD_CAT ? 'ignore' : cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
 
 function txDialog(t = {}) {
   const out = t.amount === undefined ? true : t.amount < 0;
@@ -1598,6 +1600,9 @@ async function importStatements(files) {
       }
     } catch (e) { result.errors.push(`${f.name}: ${e.message || e}`); }
   }
+  // Card holds and their refunds don't count anywhere.
+  const holds = holdPairs(fresh, (t, i) => i);
+  fresh.forEach((t, i) => { if (holds.has(i)) Object.assign(t, { category: HOLD_CAT, kind: 'ignore' }); });
   state.busy = `Saving ${fresh.length} transactions…`; render();
   await store.insertMany('transactions', fresh);
   const existing = new Set(state.data.bills.map(b => b.name.toLowerCase()));
@@ -1743,7 +1748,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'fix-holds': () => { const ids = [...holdPairs(state.data.transactions)]; act(async () => { for (const id of ids) { const t = find('transactions', id); if (t && t.kind !== 'ignore') await store.update('transactions', id, { category: HOLD_CAT, kind: 'ignore' }); } }, 'Holds no longer counted'); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
     'cat-clear': () => { state.mapCat = null; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; if (state.mapCat) { state.mapClosed = state.mapClosed || new Set(); state.mapClosed.has(k) ? state.mapClosed.delete(k) : state.mapClosed.add(k); return render(); } state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),

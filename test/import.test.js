@@ -156,3 +156,15 @@ test('screenshot list with "- RM" for money out: unsigned amounts are money in; 
   assert.equal(items[1].amount, -27.94);
   assert.equal(items[3].amount, -23.74);
 });
+
+test('card holds: refunded pre-auth pairs are found, unrefunded pre-auth is a real charge', async () => {
+  const { holdPairs } = await import('../src/import/categorize.js');
+  const tx = [
+    { id: 'a', date: '2025-12-28', amount: -4.14, description: 'PRE-AUTH DEBIT', account_id: 'm' },
+    { id: 'b', date: '2025-12-28', amount: 4.14, description: 'PRE-AUTH REFUND', account_id: 'm' },
+    { id: 'c', date: '2025-12-28', amount: -58.13, description: 'PRE-AUTH DEBIT', account_id: 'm' },
+    { id: 'd', date: '2025-12-16', amount: -200, description: 'PRE-AUTH DEBIT', account_id: 'm' },
+    { id: 'e', date: '2025-12-16', amount: 200, description: 'PRE-AUTH REFUND', account_id: 'm' },
+  ];
+  assert.deepEqual([...holdPairs(tx)].sort(), ['a', 'b', 'd', 'e']);
+});

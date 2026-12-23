@@ -143,3 +143,19 @@ export function detectBills(txs, today) {
   }
   return out.sort((a, b) => (b.nach ? 1 : 0) - (a.nach ? 1 : 0) || b.months - a.months || b.amount - a.amount);
 }
+
+/** Card holds: a pre-auth debit that gets refunded (same account, same amount, within 7 days) is not spending.
+ * Returns the set of ids/indexes of both sides. A pre-auth with no refund is the real charge and stays. */
+export const HOLD_CAT = 'Hold (not counted)';
+const PREAUTH = /PRE-?\s?AUTH|PREAUTH/i;
+export function holdPairs(list, idOf = (t, i) => t.id ?? i) {
+  const out = new Set();
+  const pre = list.map((t, i) => ({ t, i })).filter(({ t }) => PREAUTH.test(`${t.description || ''} ${t.payee || ''}`));
+  const credits = pre.filter(x => x.t.amount > 0);
+  for (const d of pre.filter(x => x.t.amount < 0)) {
+    const m = credits.find(c => !out.has(idOf(c.t, c.i)) && (c.t.account_id || null) === (d.t.account_id || null) && Math.abs(c.t.amount + d.t.amount) < 0.005
+      && Math.abs(new Date(c.t.date) - new Date(d.t.date)) <= 7 * 86400000);
+    if (m) { out.add(idOf(d.t, d.i)); out.add(idOf(m.t, m.i)); }
+  }
+  return out;
+}
