@@ -361,3 +361,5 @@ button.dc { border: 0; cursor: pointer; font-family: inherit; }
 .chips .chip small { color: var(--muted, #888); font-weight: 500; }
 .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .chip.on small { color: rgba(255,255,255,.7); }
+.cat.tap { cursor: pointer; border-radius: 10px; margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
+.cat.tap:hover { background: rgba(0,0,0,.03); }

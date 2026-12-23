@@ -331,11 +331,11 @@ function budgetView() {
       <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
       ${sum.cats.filter(c => c.limit || c.spent).map(c => {
         const p = c.limit ? c.spent / c.limit : 1;
-        return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}${c.moved ? ' <small class="muted">moved, not spent</small>' : ''}</span><span class="${p > 0.85 && !c.moved ? 'amber' : 'muted'}">${c.moved ? 'sent ' : ''}${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
+        return `<div class="cat tap" data-act="cat-tx" data-c="${esc(c.name)}" role="button" tabindex="0" title="See the payments under ${esc(c.name)}"><div class="row sm"><span class="b5">${esc(c.name)} <span class="muted">›</span>${c.moved ? ' <small class="muted">moved, not spent</small>' : ''}</span><span class="${p > 0.85 && !c.moved ? 'amber' : 'muted'}">${c.moved ? 'sent ' : ''}${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
         <div class="bar"><i style="width:${Math.min(100, p * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></div>`;
       }).join('')}
-      ${sum.investTarget || sum.investedMY ? `<div class="cat"><div class="row sm"><span class="b5">Invest in Malaysia</span><span class="muted">${F(sum.investedMY, { decimals: 0 })}${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedMY, sum.investTarget || sum.investedMY)}%;background:var(--blue)"></i></div></div>` : ''}
-      ${sum.investTargetInr || sum.investedInr ? `<div class="cat"><div class="row sm"><span class="b5">Invest in India <small class="muted">from Transfer to India</small></span><span class="muted">${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}${sum.investTargetInr ? ` of ${esc(fmt(sum.investTargetInr, 'INR', { decimals: 0 }))}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedInr, sum.investTargetInr || sum.investedInr)}%;background:#E08A2E"></i></div></div>` : ''}
+      ${sum.investTarget || sum.investedMY ? `<div class="cat tap" data-act="cat-tx" data-c="Investments" role="button" tabindex="0"><div class="row sm"><span class="b5">Invest in Malaysia</span><span class="muted">${F(sum.investedMY, { decimals: 0 })}${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedMY, sum.investTarget || sum.investedMY)}%;background:var(--blue)"></i></div></div>` : ''}
+      ${sum.investTargetInr || sum.investedInr ? `<div class="cat tap" data-act="cat-tx" data-c="Investments" role="button" tabindex="0"><div class="row sm"><span class="b5">Invest in India <small class="muted">from Transfer to India</small></span><span class="muted">${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}${sum.investTargetInr ? ` of ${esc(fmt(sum.investTargetInr, 'INR', { decimals: 0 }))}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedInr, sum.investTargetInr || sum.investedInr)}%;background:#E08A2E"></i></div></div>` : ''}
     </section>
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
     ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per item, bills included (rent, car EMI…). The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
@@ -1118,6 +1118,7 @@ function mapGroups() {
   for (const t of state.data.transactions) {
     if (t.date < from || t.date > to || !t.amount) continue;
     if (acct !== 'all' && bankKey(t.account_id) !== acct) continue;
+    if (state.mapCat && catKey(t.category) !== catKey(state.mapCat)) continue;
     const credit = t.amount > 0;
     if ((dir === 'out' && credit) || (dir === 'in' && !credit)) continue;
     const name = t.payee || t.description || 'Unknown';
@@ -1153,7 +1154,7 @@ function mapView() {
   const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
   const tag = (credit, moved) => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>${moved ? ' <span class="dc tr">Transfer</span>' : ''}`;
   const row = (x, i) => {
-    const isOpen = state.mapOpen?.has(x.key);
+    const isOpen = state.mapOpen?.has(x.key) || (!!state.mapCat && !state.mapClosed?.has(x.key));
     return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.raw)} ${Math.round(x.total)}`.toLowerCase())}">
     <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit, x.moved)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
     <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${esc(fmt(x.raw, x.cur, { decimals: 0 }))}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
@@ -1162,7 +1163,8 @@ function mapView() {
   };
   state.mapList = groups;
   return `${back('budget', 'Budget')}
-    <header class="top"><h1>Where's the money going?</h1></header>
+    <header class="top"><h1>${state.mapCat ? esc(state.mapCat) : "Where's the money going?"}</h1></header>
+    ${state.mapCat ? `<div class="card sm row gap"><span class="grow">Every payment filed under <b>${esc(state.mapCat)}</b> in ${esc(label)}. Change any payment's item below and it moves out of this list.</span><button class="sm" data-act="cat-clear">Show all</button></div>` : ''}
     <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
     ${dupeCard}
     ${monthNav}
@@ -1741,8 +1743,9 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
-    'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
+    'cat-clear': () => { state.mapCat = null; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'map-open': () => { const k = el.dataset.k; if (state.mapCat) { state.mapClosed = state.mapClosed || new Set(); state.mapClosed.has(k) ? state.mapClosed.delete(k) : state.mapClosed.add(k); return render(); } state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },
     export: async () => download(`household-backup-${today()}.json`, JSON.stringify(await store.exportAll()), 'application/json'),
@@ -1838,6 +1841,7 @@ app.addEventListener('submit', e => {
 function route() {
   if (location.hash.startsWith('#habit?')) { habitFromUrl(new URLSearchParams(location.hash.slice(7))); return; }
   state.view = (location.hash.slice(1) || 'home').split('-')[0];
+  if (state.view !== 'map') state.mapCat = null; // the "payments under one item" view ends when you leave Map
   state.error = null;
   render();
   window.scrollTo(0, 0);
