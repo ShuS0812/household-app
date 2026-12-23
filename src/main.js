@@ -1072,7 +1072,8 @@ function mapScope() {
   const y = addDays(today(), -1);
   if (sc === 'yesterday') return { sc, from: y, to: y, label: 'Yesterday' };
   if (sc === 'week') return { sc, from: addDays(today(), -7), to: today(), label: 'Last 7 days' };
-  const c = cycleAt(); return { sc, from: c.start, to: c.end, label: `${fmtShort(c.start)} – ${fmtShort(c.end)}` };
+  const off = state.mapOff || 0;
+  const c = cycleFor(today(), startDay(), off); return { sc, off, from: c.start, to: c.end, label: `${fmtShort(c.start)} – ${fmtShort(c.end)}` };
 }
 function mapGroups() {
   const { from, to } = mapScope();
@@ -1095,9 +1096,10 @@ function mapGroups() {
   }).sort((a, b) => (a.mapped - b.mapped) || b.total - a.total);
 }
 function mapView() {
-  const { sc, label } = mapScope();
+  const { sc, label, off = 0 } = mapScope();
   const dir = state.mapDir || 'all';
   const groups = mapGroups(), cats = catNames();
+  const monthNav = sc === 'cycle' ? `<div class="row gap center monthnav"><button class="sm" data-act="map-month" data-d="-1" aria-label="Earlier budget month">‹ Earlier</button><b class="grow tc">${esc(label)}${off ? '' : ' · this month'}</b><button class="sm" data-act="map-month" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Later budget month">Later ›</button></div>` : '';
   const open = groups.filter(x => !x.mapped);
   const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
   const tag = (credit, moved) => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>${moved ? ' <span class="dc tr">Transfer</span>' : ''}`;
@@ -1112,7 +1114,8 @@ function mapView() {
   state.mapList = groups;
   return `${back('budget', 'Budget')}
     <header class="top"><h1>Where's the money going?</h1></header>
-    <div class="seg">${[['cycle', 'This budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
+    <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
+    ${monthNav}
     <div class="seg">${[['all', 'All'], ['out', 'Debits (out)'], ['in', 'Credits (in)']].map(([k, l]) => `<button class="${dir === k ? 'on' : ''}" data-act="map-dir" data-s="${k}">${l}</button>`).join('')}</div>
     <label class="search"><span class="sr">Search</span><input type="search" data-mapsearch placeholder="Search payee, budget item or amount" value="${esc(state.mapQ || '')}" autocomplete="off"></label>
     <p class="sm muted">${esc(label)}. Pick the budget item for each payee; the app remembers it. Tap a payee to change single payments.</p>
@@ -1153,7 +1156,7 @@ async function rememberPayee(payee, category, kind) {
   if (ex) { if (ex.category !== category || ex.kind !== kind) await store.update('payee_rules', ex.id, { category, kind }); }
   else await store.insert('payee_rules', { payee, category, kind });
 }
-const unmappedCount = () => { const k = state.mapScope; state.mapScope = 'cycle'; const n = mapGroups().filter(x => !x.mapped).length; state.mapScope = k; return n; };
+const unmappedCount = () => { const k = state.mapScope, o = state.mapOff; state.mapScope = 'cycle'; state.mapOff = 0; const n = mapGroups().filter(x => !x.mapped).length; state.mapScope = k; state.mapOff = o; return n; };
 
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
@@ -1681,7 +1684,7 @@ app.addEventListener('click', e => {
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
-    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },

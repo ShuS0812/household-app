@@ -353,3 +353,6 @@ label.search input { width: 100%; }
 .next30 h3 { margin: 10px 0 4px; }
 .dc.tr { background: #E8EEFB; color: var(--blue); }
 button.dc { border: 0; cursor: pointer; font-family: inherit; }
+.monthnav { align-items: center; margin: 6px 0; }
+.monthnav .grow { text-align: center; font-size: 14px; }
+.monthnav button { min-height: 34px; padding: 4px 10px; }
