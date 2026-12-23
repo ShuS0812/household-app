@@ -143,7 +143,7 @@ const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
 
 function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
-  const spentBy = {}, names = {};
+  const spentBy = {}, names = {}, movedBy = {};
   let spent = 0, income = 0, invested = 0;
   for (const t of state.data.transactions) {
     if (t.date < cyc.start || t.date > cyc.end) continue;
@@ -151,6 +151,7 @@ function cycleSummary(cyc) {
     if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) invested -= v;
+    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers') { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; names[c] = names[c] || t.category; }
   }
   for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; names[c] = names[c] || p.category; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
@@ -160,8 +161,10 @@ function cycleSummary(cyc) {
   const billList = occ.map(o => ({ bill: o.bill, v: inDisp(o.bill.amount, o.bill.currency) }));
   const pc = plan?.currency || 'MYR';
   const planIncome = plan ? convert(plan.income, pc, disp()) : income;
-  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: spentBy[catKey(c.name)] || 0 }));
+  // Money moved to an item like "Transfer to India" counts against that item but isn't spending.
+  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: (spentBy[catKey(c.name)] || 0) + (movedBy[catKey(c.name)] || 0), moved: !!movedBy[catKey(c.name)] }));
   for (const [k, v] of Object.entries(spentBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v });
+  for (const [k, v] of Object.entries(movedBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v, moved: true });
   const planned = cats.reduce((s, c) => s + (c.limit || 0), 0);
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
   return { plan, cats, spent, income, invested, billsDue, billsAll, billList, planIncome, investTarget,
@@ -320,7 +323,7 @@ function budgetView() {
       <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
       ${sum.cats.filter(c => c.limit || c.spent).map(c => {
         const p = c.limit ? c.spent / c.limit : 1;
-        return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}</span><span class="${p > 0.85 ? 'amber' : 'muted'}">${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
+        return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}${c.moved ? ' <small class="muted">moved, not spent</small>' : ''}</span><span class="${p > 0.85 && !c.moved ? 'amber' : 'muted'}">${c.moved ? 'sent ' : ''}${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
         <div class="bar"><i style="width:${Math.min(100, p * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></div>`;
       }).join('')}
       ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
@@ -1069,12 +1072,12 @@ function mapGroups() {
   const known = new Set(catNames().filter(c => c !== 'Other'));
   const g = {};
   for (const t of state.data.transactions) {
-    if (t.date < from || t.date > to || !t.amount || t.kind === 'transfer') continue;
+    if (t.date < from || t.date > to || !t.amount) continue;
     const credit = t.amount > 0;
     if ((dir === 'out' && credit) || (dir === 'in' && !credit)) continue;
     const name = t.payee || t.description || 'Unknown';
     const k = `${name}|${credit ? 'in' : 'out'}`;
-    const x = g[k] = g[k] || { key: k, payee: name, credit, list: [], total: 0, cats: {} };
+    const x = g[k] = g[k] || { key: k, payee: name, credit, moved: t.kind === 'transfer', list: [], total: 0, cats: {} };
     x.list.push(t); x.total += inDisp(Math.abs(t.amount), t.currency); x.cats[t.category || 'Other'] = (x.cats[t.category || 'Other'] || 0) + 1;
   }
   return Object.values(g).map(x => {
@@ -1089,11 +1092,11 @@ function mapView() {
   const groups = mapGroups(), cats = catNames();
   const open = groups.filter(x => !x.mapped);
   const opts = (sel, placeholder) => `${placeholder ? '<option selected>Choose…</option>' : ''}${cats.map(c => `<option ${!placeholder && c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option>`;
-  const tag = credit => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>`;
+  const tag = (credit, moved) => `<span class="dc ${credit ? 'cr' : 'db'}">${credit ? 'Credit' : 'Debit'}</span>${moved ? ' <span class="dc tr">Transfer</span>' : ''}`;
   const row = (x, i) => {
     const isOpen = state.mapOpen?.has(x.key);
     return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.total)}`.toLowerCase())}">
-    <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
+    <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit, x.moved)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
     <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${F(x.total, { decimals: 0 })}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
     ${isOpen ? `<div class="mapitems">${x.list.map(t => `<div class="row sm"><span class="grow">${esc(fmtShort(t.date))} · <span class="${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount), t.currency))}</span>${t.description && t.description !== x.payee ? `<br><small class="muted">${esc(t.description.slice(0, 80))}</small>` : ''}</span>
       <select class="inl xs" data-maptx="${t.id}" aria-label="Budget item for this one">${opts(t.category || 'Other', false)}</select></div>`).join('')}<p class="xs muted">Changing one here only moves that payment. The dropdown above moves them all and is remembered.</p></div>` : ''}</div>`;
@@ -1303,7 +1306,8 @@ async function setItem(listId, i, patch) {
   await store.update('tasks', listId, { steps });
 }
 
-const kindFor = (cat, incoming) => cat === 'Transfers' ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
+// Items with "transfer" in the name (e.g. "Transfer to India") are money moved, not spent.
+const kindFor = (cat, incoming) => cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
 
 function txDialog(t = {}) {
   const out = t.amount === undefined ? true : t.amount < 0;
