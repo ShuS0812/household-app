@@ -647,9 +647,15 @@ function freqLabel(b) {
 const INV_TYPES = ['EPF', 'ASB / ASNB', 'Stocks (Malaysia)', 'Stocks & ETFs (US)', 'Mutual funds (India)', 'PPF', 'Fixed deposit', 'Gold', 'Insurance savings', 'Other'];
 const INV_COLORS = ['#1F5C4D', '#2F6BD8', '#C98A00', '#8A93A6', '#D9472B', '#6A4FB3', '#2B8A9E', '#B08D2E', '#5E6661', '#A9AFAB'];
 const invColor = k => INV_COLORS[Math.max(0, INV_TYPES.indexOf(k))];
+// Your own investments only: Tripti/Ryka rows from the sheet are shown as Family on Invest and left out of the total.
+function myInvestments() {
+  const all = state.data.investments;
+  const main = mainOwner(all.filter(i => i.sheet_key));
+  return all.filter(i => !i.sheet_key || (i.owner ?? '') === main);
+}
 function investTotals() {
   let total = 0, prev = 0;
-  for (const i of state.data.investments) { total += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
+  for (const i of myInvestments()) { total += inDisp(i.value, i.currency); prev += inDisp(i.prev_value ?? i.value, i.currency); }
   return { total, change: total - prev };
 }
 // ---------- Google Sheet + Gmail reminders ----------
