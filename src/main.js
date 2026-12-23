@@ -128,7 +128,7 @@ function paidWithoutTx(from, to) {
     .filter(o => o.state === 'paid' && o.due_date >= from && o.due_date <= to && o.bill.amount)
     .filter(o => !state.data.transactions.some(t => t.amount < 0 && Math.abs(daysBetweenISO(t.date, o.due_date)) <= 10 &&
       ((t.payee || '').toLowerCase() === o.bill.name.toLowerCase() || (t.currency === o.bill.currency && Math.abs(Math.abs(t.amount) - o.bill.amount) <= Math.max(1, o.bill.amount * 0.01)))))
-    .map(o => ({ name: o.bill.name, due: o.due_date, category: billCat(o.bill), v: inDisp(o.bill.amount, o.bill.currency) }));
+    .map(o => ({ name: o.bill.name, due: o.due_date, category: billCat(o.bill), currency: o.bill.currency, v: inDisp(o.bill.amount, o.bill.currency) }));
 }
 // Budget category for a bill: the one you picked, else the category its statement payments have, else a guess from the name.
 function billCat(b) {
@@ -141,19 +141,24 @@ function billCat(b) {
 }
 const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
 
+// Plan items; the India investing goal (in ₹) is kept as a hidden entry so no database change is needed.
+const IN_KEY = '__invest_india';
+const planItems = plan => (plan?.categories || DEFAULT_CATEGORIES).filter(c => !String(c.name).startsWith('__'));
+const indiaGoal = plan => Number((plan?.categories || []).find(c => c.name === IN_KEY)?.limit || 0);
 function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
   const spentBy = {}, names = {}, movedBy = {};
-  let spent = 0, income = 0, invested = 0;
+  let spent = 0, spentMY = 0, income = 0, invested = 0, investedMY = 0, investedInr = 0, moved = 0;
   for (const t of state.data.transactions) {
     if (t.date < cyc.start || t.date > cyc.end) continue;
     const v = inDisp(t.amount, t.currency);
-    if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; names[c] = names[c] || t.category || 'Other'; }
+    const inIndia = t.currency === 'INR';
+    if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; if (!inIndia) spentMY -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
-    else if (t.kind === 'invest' && v < 0) invested -= v;
-    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers') { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; names[c] = names[c] || t.category; }
+    else if (t.kind === 'invest' && v < 0) { invested -= v; if (inIndia) investedInr -= Number(t.amount); else investedMY -= v; }
+    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers') { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
   }
-  for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; names[c] = names[c] || p.category; }
+  for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; if (p.currency !== 'INR') spentMY += p.v; names[c] = names[c] || p.category; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
   const occ = billOccurrences(state.data.bills, state.data.bill_events, cyc.start, { aheadDays: 40, lookbackDays: 0 }).filter(o => o.due_date <= cyc.end);
   const billsDue = occ.filter(o => o.state !== 'paid' && o.state !== 'skipped').reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
@@ -162,14 +167,16 @@ function cycleSummary(cyc) {
   const pc = plan?.currency || 'MYR';
   const planIncome = plan ? convert(plan.income, pc, disp()) : income;
   // Money moved to an item like "Transfer to India" counts against that item but isn't spending.
-  const cats = (plan?.categories || DEFAULT_CATEGORIES).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: (spentBy[catKey(c.name)] || 0) + (movedBy[catKey(c.name)] || 0), moved: !!movedBy[catKey(c.name)] }));
+  const cats = planItems(plan).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: (spentBy[catKey(c.name)] || 0) + (movedBy[catKey(c.name)] || 0), moved: !!movedBy[catKey(c.name)] }));
   for (const [k, v] of Object.entries(spentBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v });
   for (const [k, v] of Object.entries(movedBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v, moved: true });
   const planned = cats.reduce((s, c) => s + (c.limit || 0), 0);
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
-  return { plan, cats, spent, income, invested, billsDue, billsAll, billList, planIncome, investTarget,
+  const investTargetInr = indiaGoal(plan);
+  return { plan, cats, spent, spentMY, income, invested, investedMY, investedInr, moved, billsDue, billsAll, billList, planIncome, investTarget, investTargetInr,
     // Shu: the budget is planned vs actually paid. Bills are paid out of the planned items, so pending bills aren't subtracted.
-    left: planIncome - spent - invested, unplanned: planIncome - planned - investTarget };
+    // Malaysian money: India spending and investing are paid from what was moved to India.
+    left: planIncome - spentMY - investedMY - moved, unplanned: planIncome - planned - investTarget };
 }
 const thisCycle = () => cycleFor(today(), startDay());
 
@@ -326,7 +333,8 @@ function budgetView() {
         return `<div class="cat"><div class="row sm"><span class="b5">${esc(c.name)}${c.moved ? ' <small class="muted">moved, not spent</small>' : ''}</span><span class="${p > 0.85 && !c.moved ? 'amber' : 'muted'}">${c.moved ? 'sent ' : ''}${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
         <div class="bar"><i style="width:${Math.min(100, p * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></div>`;
       }).join('')}
-      ${sum.investTarget ? `<div class="cat"><div class="row sm"><span class="b5">Investing</span><span class="muted">${F(sum.invested, { decimals: 0 })} of ${F(sum.investTarget, { decimals: 0 })}</span></div><div class="bar"><i style="width:${pct(sum.invested, sum.investTarget)}%;background:var(--blue)"></i></div></div>` : ''}
+      ${sum.investTarget || sum.investedMY ? `<div class="cat"><div class="row sm"><span class="b5">Invest in Malaysia</span><span class="muted">${F(sum.investedMY, { decimals: 0 })}${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedMY, sum.investTarget || sum.investedMY)}%;background:var(--blue)"></i></div></div>` : ''}
+      ${sum.investTargetInr || sum.investedInr ? `<div class="cat"><div class="row sm"><span class="b5">Invest in India <small class="muted">from Transfer to India</small></span><span class="muted">${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}${sum.investTargetInr ? ` of ${esc(fmt(sum.investTargetInr, 'INR', { decimals: 0 }))}` : ''}</span></div><div class="bar"><i style="width:${pct(sum.investedInr, sum.investTargetInr || sum.investedInr)}%;background:#E08A2E"></i></div></div>` : ''}
     </section>
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
     ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per item, bills included (rent, car EMI…). The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
@@ -340,18 +348,18 @@ function budgetView() {
 }
 
 // Plan ledger: income minus everything given a job (bills, budget items, investing) = not planned yet.
-function ledgerLines({ income, cats, invest }) {
+function ledgerLines({ income, cats, invest, inr = 0 }) {
   const left = income - cats - invest;
   return { left, html: `<div class="ledger">
     <div class="row"><span>Income</span><b>${F(income, { decimals: 0 })}</b></div>
     <div class="row muted"><span>− Budget items</span><span>${F(cats, { decimals: 0 })}</span></div>
-    <div class="row muted"><span>− Investing</span><span>${F(invest, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Invest in Malaysia</span><span>${F(invest, { decimals: 0 })}</span></div>
     <div class="row total ${left < 0 ? 'red' : left > 0 ? 'amber' : 'green'}"><span>${left < 0 ? 'Planned more than income' : left > 0 ? 'Not planned yet' : 'All of it is planned'}</span><b>${F(Math.abs(left), { decimals: 0 })}</b></div>
-  </div>` };
+  </div>${inr ? `<p class="xs muted">Invest in India (${esc(fmt(inr, 'INR', { decimals: 0 }))}) is paid from Transfer to India, so it isn't taken off again.</p>` : ''}` };
 }
 function ledgerCard(sum) {
-  const cats = (sum.plan?.categories || []).reduce((s, c) => s + convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp()), 0);
-  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget });
+  const cats = planItems(sum.plan).reduce((s, c) => s + convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp()), 0);
+  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget, inr: sum.investTargetInr });
   return `<section class="card"><div class="row"><h2>Plan ledger</h2><button class="link b" data-act="plan">${left > 0 ? 'Plan the rest' : 'Edit plan'}</button></div>${html}
     ${left > 0 ? '<p class="xs muted">Give it a job: add to a budget item, raise investing, or add a "Savings" item.</p>' : left < 0 ? '<p class="xs muted">Lower some limits or the investing goal so the plan fits your income.</p>' : ''}</section>`;
 }
@@ -550,7 +558,7 @@ function momBody() {
     const t = totals(c.start, to);
     const plan = planFor(c.start);
     const pc = plan?.currency || 'MYR';
-    const planned = plan ? plan.categories.reduce((s, x) => s + convert(x.limit || 0, pc, disp()), 0) : null;
+    const planned = plan ? planItems(plan).reduce((s, x) => s + convert(x.limit || 0, pc, disp()), 0) : null;
     cols.push({ label: D(c.end).toLocaleDateString('en-MY', { month: 'short' }), cur: i === 0, ...t, planned, pv: portfolioOn(to), pv0: portfolioOn(addDays(c.start, -1)) });
   }
   const cats = [...new Set(cols.flatMap(c => Object.keys(c.byCat)))].map(k => ({ k, tot: cols.reduce((s, c) => s + (c.byCat[k] || 0), 0) })).sort((a, b) => b.tot - a.tot).slice(0, 8).map(x => x.k);
@@ -810,7 +818,7 @@ function investView() {
       </details>`).join('')}</div></section>` : `<p class="empty pad">Link your Google Sheet in Settings, or add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold by hand.</p>`}
     ${Object.keys(fam).length ? `<section class="card"><h2>Family</h2><p class="xs muted">Kept in your sheet, not in the total above</p>
       ${Object.entries(fam).map(([o, list]) => `<div class="row"><span><b>${esc(o)}</b><br><small class="muted">${esc(list.map(i => i.notes || i.name).join(', '))}</small></span><span class="right"><b>${esc(shortAmt(list.reduce((s, i) => s + val(i), 0)))}</b></span></div>`).join('')}</section>` : ''}
-    <div class="card row sm"><span>Invested this month <b>${F(sum.invested, { decimals: 0 })}</b>${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })} plan` : ''}</span><a href="#budget" class="b">Plan</a></div>`;
+    <div class="card row sm"><span>Invested this month: Malaysia <b>${F(sum.investedMY, { decimals: 0 })}</b>${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''} · India <b>${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}</b>${sum.investTargetInr ? ` of ${esc(fmt(sum.investTargetInr, 'INR', { decimals: 0 }))}` : ''}</span><a href="#budget" class="b">Plan</a></div>`;
 }
 function spark(vals) {
   const w = 340, h = 70, min = Math.min(...vals), max = Math.max(...vals), r = max - min || 1;
@@ -1149,7 +1157,7 @@ const unmappedCount = () => { const k = state.mapScope; state.mapScope = 'cycle'
 
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
-  return [...new Set([...(p?.categories || DEFAULT_CATEGORIES).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
+  return [...new Set([...planItems(p).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', 'Other'])];
 }
 
 // ---------- Settings ----------
@@ -1405,16 +1413,18 @@ function planDialog() {
   const cyc = cycleAt();
   const ex = planFor(cyc.start);
   const base = ex || lastPlan() || { income: '', categories: DEFAULT_CATEGORIES, currency: disp() };
-  const rows = [...base.categories, { name: '', limit: '' }, { name: '', limit: '' }];
+  const rows = [...planItems(base), { name: '', limit: '' }, { name: '', limit: '' }];
   const dlg = openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
     <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
-    <label>Invest each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="SIPs, PPF, Public Gold, Moomoo…"></label>
+    <div class="pair"><label>Invest in Malaysia each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="Public Gold, Moomoo…"></label>
+    <label>Invest in India each month (₹)<input name="invest_in" type="number" step="1" value="${esc(indiaGoal(base) || '')}" placeholder="PPF, SIPs…"></label></div>
     <p class="sm muted">Monthly limit per item, including bills like rent and car EMI: the budget compares this plan with what was actually paid. Clear a name to remove it.</p>
     ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${esc(c.limit)}" placeholder="Limit" aria-label="Limit"></div>`).join('')}
     <div class="planledger" aria-live="polite"></div>
     ${btns(false)}`,
   async (_b, fd) => {
-    const categories = rows.map((_, i) => ({ name: (fd[`n${i}`] || '').trim(), limit: Number(fd[`l${i}`] || 0) })).filter(c => c.name);
+    const categories = rows.map((_, i) => ({ name: (fd[`n${i}`] || '').trim(), limit: Number(fd[`l${i}`] || 0) })).filter(c => c.name && !c.name.startsWith('__'));
+    if (Number(fd.invest_in) > 0) categories.push({ name: IN_KEY, limit: Number(fd.invest_in), currency: 'INR' });
     const row = { cycle_start: cyc.start, income: Number(fd.income || 0), currency: fd.currency, invest_target: Number(fd.invest_target || 0), categories };
     return ex ? store.update('budget_plans', ex.id, row) : store.insert('budget_plans', row);
   });
@@ -1424,7 +1434,7 @@ function planDialog() {
     const fd = Object.fromEntries(new FormData(form)), cur = fd.currency || disp();
     const toDisp = v => convert(Number(v || 0), cur, disp());
     const cats = rows.reduce((s, _, i) => s + ((fd[`n${i}`] || '').trim() ? toDisp(fd[`l${i}`]) : 0), 0);
-    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(fd.invest_target) }).html;
+    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(fd.invest_target), inr: Number(fd.invest_in || 0) }).html;
   };
   form.addEventListener('input', upd); upd();
 }
