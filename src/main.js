@@ -143,7 +143,9 @@ const daysBetweenISO = (a, b) => Math.round((D(a) - D(b)) / 86400000);
 
 // Plan items; the India investing goal (in ₹) is kept as a hidden entry so no database change is needed.
 const IN_KEY = '__invest_india';
-const planItems = plan => (plan?.categories || DEFAULT_CATEGORIES).filter(c => !String(c.name).startsWith('__'));
+// Moving money between your own accounts ("Transfer to self") is never a budget item and never counts.
+const isSelfTransfer = c => /transfer.*\bself\b|\bself\b.*transfer|own accounts?|between (my )?accounts/i.test(String(c || ''));
+const planItems = plan => (plan?.categories || DEFAULT_CATEGORIES).filter(c => !String(c.name).startsWith('__') && !isSelfTransfer(c.name));
 const indiaGoal = plan => Number((plan?.categories || []).find(c => c.name === IN_KEY)?.limit || 0);
 function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
@@ -153,10 +155,11 @@ function cycleSummary(cyc) {
     if (t.date < cyc.start || t.date > cyc.end) continue;
     const v = inDisp(t.amount, t.currency);
     const inIndia = t.currency === 'INR';
+    if (isSelfTransfer(t.category)) continue;
     if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; if (!inIndia) spentMY -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) { invested -= v; if (inIndia) investedInr -= Number(t.amount); else investedMY -= v; }
-    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers' && t.category !== HOLD_CAT) { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
+    else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers' && t.category !== HOLD_CAT && !isSelfTransfer(t.category)) { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
   }
   for (const p of paidWithoutTx(cyc.start, cyc.end)) { const c = catKey(p.category); spentBy[c] = (spentBy[c] || 0) + p.v; spent += p.v; if (p.currency !== 'INR') spentMY += p.v; names[c] = names[c] || p.category; }
   // Bills still to pay this cycle. Paid ones appear as spending (from the statement, or above until it's imported).
@@ -1215,7 +1218,7 @@ const unmappedCount = () => { const k = state.mapScope, o = state.mapOff; state.
 
 function catNames() {
   const p = planFor(cycleAt().start) || lastPlan();
-  return [...new Set([...planItems(p).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', 'Investments', 'Income', HOLD_CAT, 'Other'])];
+  return [...new Set([...planItems(p).map(c => c.name), 'Rent & home', 'Insurance', 'NACH auto-debits', 'Bank charges', 'Refunds', 'Transfers', state.data.transactions.find(t => isSelfTransfer(t.category))?.category || 'Transfer to self', 'Investments', 'Income', HOLD_CAT, 'Other'])];
 }
 
 // ---------- Settings ----------
