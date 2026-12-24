@@ -339,11 +339,7 @@ function budgetView() {
     ${ledgerCard(sum)}
     <section class="card">
       <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
-      ${sum.cats.filter(c => c.limit || c.spent).map(c => {
-        const p = c.limit ? c.spent / c.limit : 1;
-        return `<div class="cat tap" data-act="cat-tx" data-c="${esc(c.name)}" role="button" tabindex="0" title="See the payments under ${esc(c.name)}"><div class="row sm"><span class="b5">${esc(c.name)} <span class="muted">›</span>${c.moved ? ' <small class="muted">moved, not spent</small>' : ''}</span><span class="${p > 0.85 && !c.moved ? 'amber' : 'muted'}">${c.moved ? 'sent ' : ''}${F(c.spent, { decimals: 0 })} of ${F(c.limit, { decimals: 0 })}</span></div>
-        <div class="bar"><i style="width:${Math.min(100, p * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></div>`;
-      }).join('')}
+      ${catTable(sum)}
       ${investBlock(sum)}
     </section>
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
@@ -358,6 +354,24 @@ function budgetView() {
 }
 
 // Plan ledger: income minus everything given a job (bills, budget items, investing) = not planned yet.
+// Budget items as a sortable table: name, budget, actual, share of the whole budget, share of all spending.
+const CAT_SORTS = [['name', 'Item'], ['limit', 'Budget'], ['spent', 'Actual'], ['bpct', '% of budget'], ['spct', '% of spend']];
+function catTable(sum) {
+  const rows = sum.cats.filter(c => c.limit || c.spent);
+  if (!rows.length) return '';
+  const totB = rows.reduce((a, c) => a + (c.limit || 0), 0), totS = rows.reduce((a, c) => a + (c.spent || 0), 0);
+  const list = rows.map(c => ({ ...c, bpct: totB ? (c.limit || 0) / totB : 0, spct: totS ? (c.spent || 0) / totS : 0 }));
+  const [key, dir] = (state.catSort || 'spent:desc').split(':');
+  list.sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : (a[key] || 0) - (b[key] || 0)) * (dir === 'asc' ? 1 : -1));
+  const n = v => Math.round(v).toLocaleString('en-MY');
+  const pc = v => `${Math.round(v * 100)}%`;
+  const th = ([k, l]) => `<th class="${k === 'name' ? '' : 'num'}"><button class="sortbtn ${key === k ? 'on' : ''}" data-act="cat-sort" data-k="${k}" aria-label="Sort by ${l}">${l}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>`;
+  return `<div class="tblwrap"><table class="cattbl"><thead><tr>${CAT_SORTS.map(th).join('')}</tr></thead><tbody>
+    ${list.map(c => { const p = c.limit ? c.spent / c.limit : null; return `<tr class="tap" data-act="cat-tx" data-c="${esc(c.name)}" title="See the payments under ${esc(c.name)}">
+      <td><span class="b5">${esc(c.name)}</span>${c.moved ? '<br><small class="muted">moved, not spent</small>' : ''}<div class="bar thin"><i style="width:${Math.min(100, (p ?? 1) * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></td>
+      <td class="num">${n(c.limit || 0)}</td><td class="num ${p > 1 && !c.moved ? 'red' : p > 0.85 && !c.moved ? 'amber' : ''}">${n(c.spent || 0)}</td><td class="num muted">${pc(c.bpct)}</td><td class="num muted">${pc(c.spct)}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td class="b5">Total <small class="muted">${esc(disp() === 'INR' ? '₹' : 'RM')}</small></td><td class="num b5">${n(totB)}</td><td class="num b5">${n(totS)}</td><td class="num muted">100%</td><td class="num muted">100%</td></tr></tfoot></table></div>`;
+}
 // Investment card: one budget, Malaysia part and India part (sent via Instarem, then ₹ invested from ICICI).
 function investBlock(sum) {
   if (!sum.investTarget && !sum.investedMY && !sum.sentIndia && !sum.investedInr) return '';
@@ -1815,7 +1829,7 @@ app.addEventListener('click', e => {
     'sheet-sync': () => syncSheet(),
     'sheet-unlink': () => act(() => saveSheetConf({ url: '', token: '', at: null })),
     'inv-new': () => invDialog(), 'map-scope': () => { state.mapScope = el.dataset.s; render(); }, 'fix-holds': () => { const ids = [...holdPairs(state.data.transactions)]; act(async () => { for (const id of ids) { const t = find('transactions', id); if (t && t.category !== HOLD_CAT) await store.update('transactions', id, { category: HOLD_CAT, kind: 'transfer' }); } }, 'Holds no longer counted'); }, 'rm-dupes': () => { const list = shotDupes(); act(async () => { for (const t of list) await store.remove('transactions', t.id); }, `Removed ${list.length} duplicates`); }, 'cat-tx': () => { Object.assign(state, { mapCat: el.dataset.c, mapScope: 'cycle', mapOff: state.cycleOffset || 0, mapAcct: 'all', mapDir: 'all', mapQ: '', mapOpen: null, mapClosed: null }); go('map'); },
-    'cat-clear': () => { state.mapCat = null; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
+    'cat-sort': () => { const k = el.dataset.k, [ck, cd] = (state.catSort || 'spent:desc').split(':'); state.catSort = `${k}:${ck === k ? (cd === 'asc' ? 'desc' : 'asc') : k === 'name' ? 'asc' : 'desc'}`; render(); }, 'cat-clear': () => { state.mapCat = null; render(); }, 'map-none-mbb': () => { const { from, to } = mapScope(); const list = state.data.transactions.filter(t => t.date >= from && t.date <= to && t.amount && bankKey(t.account_id) === 'none'); act(async () => { const mb = maybankAccount() || await store.insert('accounts', { name: 'Maybank', bank: 'Maybank', currency: 'MYR', owner: people()[0], balance: null }); for (const t of list) await store.update('transactions', t.id, { account_id: mb.id }); }, `Moved ${list.length} to Maybank`); }, 'map-acct': () => { state.mapAcct = el.dataset.s; state.mapOpen = null; render(); }, 'map-month': () => { state.mapOff = Math.min(0, (state.mapOff || 0) + Number(el.dataset.d)); state.mapOpen = null; render(); }, 'map-dir': () => { state.mapDir = el.dataset.s; render(); },
     'map-open': () => { const k = el.dataset.k; if (state.mapCat) { state.mapClosed = state.mapClosed || new Set(); state.mapClosed.has(k) ? state.mapClosed.delete(k) : state.mapClosed.add(k); return render(); } state.mapOpen = state.mapOpen || new Set(); state.mapOpen.has(k) ? state.mapOpen.delete(k) : state.mapOpen.add(k); render(); }, 'inv-rename': () => invRename(el.dataset.k), 'inv-country': () => { state.invCountry = state.invCountry === el.dataset.c ? '' : el.dataset.c; render(); }, 'inv-edit': () => invDialog(find('investments', id)),
     'acct-new': () => acctDialog(), 'acct-edit': () => acctDialog(find('accounts', id)),
     'import-close': () => { state.importResult = null; render(); },

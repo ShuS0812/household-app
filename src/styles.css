@@ -375,3 +375,13 @@ dialog.picker input[type=search] { width: 100%; }
 .pickopt[hidden], .picklist [hidden] { display: none !important; }
 .pickopt { justify-content: flex-start; text-align: left !important; display: flex; }
 .cat.sub { margin: 6px 0 0 10px; } .bar.thin { height: 5px; } .invblock { padding-bottom: 4px; }
+.tblwrap { overflow-x: auto; margin: 6px -4px 0; }
+.cattbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cattbl th, .cattbl td { padding: 7px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.cattbl td.num, .cattbl th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cattbl tbody tr { cursor: pointer; }
+.cattbl tbody tr:hover { background: rgba(0,0,0,.03); }
+.cattbl tfoot td { border-bottom: 0; }
+.cattbl .bar.thin { margin-top: 4px; }
+.sortbtn { font: inherit; font-size: 11px; font-weight: 600; color: var(--muted, #6b6b6b); background: none; border: 0; padding: 0; min-height: 0; cursor: pointer; white-space: nowrap; }
+.sortbtn.on { color: var(--ink); }
