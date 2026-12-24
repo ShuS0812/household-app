@@ -1555,14 +1555,18 @@ function planDialog() {
   const cyc = cycleAt();
   const ex = planFor(cyc.start);
   const base = ex || lastPlan() || { income: '', categories: DEFAULT_CATEGORIES, currency: disp() };
-  const rows = [...planItems(base), { name: '', limit: '' }, { name: '', limit: '' }];
+  // Every item with spending this month shows up here (limit 0 if it isn't planned yet), A–Z.
+  const have = new Set(planItems(base).map(c => catKey(c.name)));
+  const actualOnly = cycleSummary(cyc).cats.filter(c => c.spent && !have.has(catKey(c.name)) && !isSelfTransfer(c.name) && ![HOLD_CAT, 'Transfers', 'Income', INV_IN].includes(c.name))
+    .map(c => ({ name: c.name, limit: 0, actual: true }));
+  const rows = [...planItems(base), ...actualOnly].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).concat([{ name: '', limit: '' }, { name: '', limit: '' }]);
   const dlg = openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
     <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
     <div class="pair"><label>Investment budget each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="Malaysia + India"></label>
     <label>Of which to India<input name="india_share" type="number" step="1" value="${esc(indiaShare(base) || '')}" placeholder="Sent via Instarem"></label></div>
     <p class="xs muted invsplit"></p>
     <p class="sm muted">Monthly limit per item, including bills like rent and car EMI: the budget compares this plan with what was actually paid. Clear a name to remove it.</p>
-    ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${esc(c.limit)}" placeholder="Limit" aria-label="Limit"></div>`).join('')}
+    ${rows.map((c, i) => `<div class="pair"><input name="n${i}" value="${esc(c.name)}" placeholder="New category" aria-label="Category name"><input name="l${i}" type="number" step="1" value="${c.actual ? '' : esc(c.limit)}" placeholder="${c.actual ? 'Not planned yet' : 'Limit'}" aria-label="Limit"></div>`).join('')}
     <div class="planledger" aria-live="polite"></div>
     ${btns(false)}`,
   async (_b, fd) => {
