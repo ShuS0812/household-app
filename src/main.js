@@ -155,13 +155,14 @@ function cycleSummary(cyc) {
   const plan = planFor(cyc.start);
   const spentBy = {}, names = {}, movedBy = {};
   let spent = 0, spentMY = 0, income = 0, invested = 0, investedMY = 0, investedInr = 0, moved = 0, sentIndia = 0;
+  const bySide = {}; // per item: { India: {v, inr}, Malaysia: {v} } so Insurance can be split by country
   for (const t of state.data.transactions) {
     if (t.date < cyc.start || t.date > cyc.end) continue;
     const v = inDisp(t.amount, t.currency);
     const inIndia = t.currency === 'INR';
     if (isSelfTransfer(t.category)) continue;
     if (catKey(t.category) === catKey(INV_IN)) { if (v < 0) { sentIndia -= v; moved -= v; } continue; } // sent to India to invest: part of the investment budget
-    if (t.kind === 'spend' && v < 0) { const c = catKey(t.category); spentBy[c] = (spentBy[c] || 0) - v; spent -= v; if (!inIndia) spentMY -= v; names[c] = names[c] || t.category || 'Other'; }
+    if (t.kind === 'spend' && v < 0) { const c0 = catKey(t.category), side = inIndia ? 'India' : 'Malaysia'; const bs = (bySide[c0] = bySide[c0] || {})[side] = bySide[c0]?.[side] || { v: 0, raw: 0 }; bs.v -= v; bs.raw -= Number(t.amount); const c = c0; spentBy[c] = (spentBy[c] || 0) - v; spent -= v; if (!inIndia) spentMY -= v; names[c] = names[c] || t.category || 'Other'; }
     else if (t.kind === 'income' && v > 0) income += v;
     else if (t.kind === 'invest' && v < 0) { invested -= v; if (inIndia) investedInr -= Number(t.amount); else investedMY -= v; }
     else if (t.kind === 'transfer' && v < 0 && t.category && t.category !== 'Transfers' && t.category !== HOLD_CAT && !isSelfTransfer(t.category)) { const c = catKey(t.category); movedBy[c] = (movedBy[c] || 0) - v; moved -= v; names[c] = names[c] || t.category; }
@@ -182,7 +183,7 @@ function cycleSummary(cyc) {
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
   const investTargetInr = indiaGoal(plan);
   const indiaTarget = Math.min(investTarget, convert(indiaShare(plan), pc, disp())), myTarget = investTarget - indiaTarget;
-  return { plan, cats, spent, spentMY, income, invested, investedMY, investedInr, moved, sentIndia, indiaTarget, myTarget, billsDue, billsAll, billList, planIncome, investTarget, investTargetInr,
+  return { plan, cats, bySide, spent, spentMY, income, invested, investedMY, investedInr, moved, sentIndia, indiaTarget, myTarget, billsDue, billsAll, billList, planIncome, investTarget, investTargetInr,
     // Shu: the budget is planned vs actually paid. Bills are paid out of the planned items, so pending bills aren't subtracted.
     // Malaysian money: India spending and investing are paid from what was moved to India.
     left: planIncome - spentMY - investedMY - moved, unplanned: planIncome - planned - investTarget };
@@ -365,11 +366,17 @@ function catTable(sum) {
   list.sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : (a[key] || 0) - (b[key] || 0)) * (dir === 'asc' ? 1 : -1));
   const n = v => Math.round(v).toLocaleString('en-MY');
   const pc = v => `${Math.round(v * 100)}%`;
+  // Insurance is shown split into India and Malaysia payments underneath its row.
+  const splitRows = c => {
+    if (!/insurance/i.test(c.name)) return '';
+    const sides = sum.bySide?.[catKey(c.name)] || {};
+    return [['India', '🇮🇳'], ['Malaysia', '🇲🇾']].map(([k, f]) => { const x = sides[k] || { v: 0, raw: 0 }; return `<tr class="subrow tap" data-act="cat-tx" data-c="${esc(c.name)}"><td>${f} ${k}${k === 'India' && x.raw ? ` <small class="muted">${esc(fmt(x.raw, 'INR', { decimals: 0 }))}</small>` : ''}</td><td class="num muted">–</td><td class="num">${n(x.v)}</td><td class="num muted"></td><td class="num muted">${pc(totS ? x.v / totS : 0)}</td></tr>`; }).join('');
+  };
   const th = ([k, l]) => `<th class="${k === 'name' ? '' : 'num'}"><button class="sortbtn ${key === k ? 'on' : ''}" data-act="cat-sort" data-k="${k}" aria-label="Sort by ${l}">${l}${key === k ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>`;
   return `<div class="tblwrap"><table class="cattbl"><thead><tr>${CAT_SORTS.map(th).join('')}</tr></thead><tbody>
     ${list.map(c => { const p = c.limit ? c.spent / c.limit : null; return `<tr class="tap" data-act="cat-tx" data-c="${esc(c.name)}" title="See the payments under ${esc(c.name)}">
       <td><span class="b5">${esc(c.name)}</span>${c.moved ? '<br><small class="muted">moved, not spent</small>' : ''}<div class="bar thin"><i style="width:${Math.min(100, (p ?? 1) * 100)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></td>
-      <td class="num">${n(c.limit || 0)}</td><td class="num ${p > 1 && !c.moved ? 'red' : p > 0.85 && !c.moved ? 'amber' : ''}">${n(c.spent || 0)}</td><td class="num muted">${pc(c.bpct)}</td><td class="num muted">${pc(c.spct)}</td></tr>`; }).join('')}
+      <td class="num">${n(c.limit || 0)}</td><td class="num ${p > 1 && !c.moved ? 'red' : p > 0.85 && !c.moved ? 'amber' : ''}">${n(c.spent || 0)}</td><td class="num muted">${pc(c.bpct)}</td><td class="num muted">${pc(c.spct)}</td></tr>${splitRows(c)}`; }).join('')}
     </tbody><tfoot><tr><td class="b5">Total <small class="muted">${esc(disp() === 'INR' ? '₹' : 'RM')}</small></td><td class="num b5">${n(totB)}</td><td class="num b5">${n(totS)}</td><td class="num muted">100%</td><td class="num muted">100%</td></tr></tfoot></table></div>`;
 }
 // Investment card: one budget, Malaysia part and India part (sent via Instarem, then ₹ invested from ICICI).
