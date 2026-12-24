@@ -374,3 +374,4 @@ dialog.picker input[type=search] { width: 100%; }
 .pickopt[data-v="__new"] { color: var(--brand, #1F5C4D); font-weight: 600; border-top: 1px solid var(--line); border-radius: 0; }
 .pickopt[hidden], .picklist [hidden] { display: none !important; }
 .pickopt { justify-content: flex-start; text-align: left !important; display: flex; }
+.cat.sub { margin: 6px 0 0 10px; } .bar.thin { height: 5px; } .invblock { padding-bottom: 4px; }
