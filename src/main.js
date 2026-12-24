@@ -339,10 +339,10 @@ function budgetView() {
     </section>
     ${ledgerCard(sum)}
     <section class="card">
-      <div class="row"><h2>Categories</h2><button class="link b" data-act="plan">Edit plan</button></div>
+      <div class="row"><h2>Expenses</h2><button class="link b" data-act="plan">Edit plan</button></div>
       ${catTable(sum)}
-      ${investBlock(sum)}
     </section>
+    ${investInsCard(sum)}
     ${hot ? `<div class="tip">${hot ? `${esc(hot.name)} is at ${Math.round((hot.spent / hot.limit) * 100)}%${state.cycleOffset === 0 ? ` with ${daysLeft} days left` : ''}. ` : ''}</div>` : ''}
     ` : `<section class="card"><h2>Plan this month</h2><p class="muted">Set expected income, an investing goal and a limit per item, bills included (rent, car EMI…). The plan ledger (how much isn't planned yet) shows while you plan and here afterwards.</p>
       <button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button>
@@ -355,10 +355,12 @@ function budgetView() {
 }
 
 // Plan ledger: income minus everything given a job (bills, budget items, investing) = not planned yet.
+// Two master groups: Expenses (real spending) and Investments & insurance (money set aside).
+const isInsurance = name => /insurance/i.test(String(name || ''));
 // Budget items as a sortable table: name, budget, actual, share of the whole budget, share of all spending.
 const CAT_SORTS = [['name', 'Item'], ['limit', 'Budget'], ['spent', 'Actual'], ['bpct', '% of budget'], ['spct', '% of spend']];
-function catTable(sum) {
-  const rows = sum.cats.filter(c => c.limit || c.spent);
+function catTable(sum, opts = {}) {
+  const rows = sum.cats.filter(c => (c.limit || c.spent) && (opts.only ? opts.only(c) : !isInsurance(c.name)));
   if (!rows.length) return '';
   const totB = rows.reduce((a, c) => a + (c.limit || 0), 0), totS = rows.reduce((a, c) => a + (c.spent || 0), 0);
   const list = rows.map(c => ({ ...c, bpct: totB ? (c.limit || 0) / totB : 0, spct: totS ? (c.spent || 0) / totS : 0 }));
@@ -379,6 +381,20 @@ function catTable(sum) {
       <td class="num">${n(c.limit || 0)}</td><td class="num ${p > 1 && !c.moved ? 'red' : p > 0.85 && !c.moved ? 'amber' : ''}">${n(c.spent || 0)}</td><td class="num muted">${pc(c.bpct)}</td><td class="num muted">${pc(c.spct)}</td></tr>${splitRows(c)}`; }).join('')}
     </tbody><tfoot><tr><td class="b5">Total <small class="muted">${esc(disp() === 'INR' ? '₹' : 'RM')}</small></td><td class="num b5">${n(totB)}</td><td class="num b5">${n(totS)}</td><td class="num muted">100%</td><td class="num muted">100%</td></tr></tfoot></table></div>`;
 }
+function investInsCard(sum) {
+  const ins = sum.cats.filter(c => isInsurance(c.name) && (c.limit || c.spent));
+  const insPlan = ins.reduce((a, c) => a + (c.limit || 0), 0), insAct = ins.reduce((a, c) => a + (c.spent || 0), 0);
+  const plan = sum.investTarget + insPlan, act = sum.investedMY + sum.sentIndia + insAct;
+  const inv = investBlock(sum);
+  if (!inv && !ins.length) return '';
+  const side = k => sum.bySide?.[catKey('Insurance')]?.[k] || { v: 0, raw: 0 };
+  const insRows = ins.map(c => { const p = c.limit ? c.spent / c.limit : null; return `<div class="cat tap" data-act="cat-tx" data-c="${esc(c.name)}" role="button" tabindex="0"><div class="row sm"><span class="b5">${esc(c.name)} <span class="muted">›</span></span><span class="muted">${F(c.spent, { decimals: 0 })}${c.limit ? ` of ${F(c.limit, { decimals: 0 })}` : ''}</span></div>
+    <div class="bar"><i style="width:${Math.min(100, (p ?? 1) * 100)}%;background:#6A4FB3"></i></div>
+    ${/^insurance$/i.test(c.name.trim()) ? `<div class="row xs muted sidesplit"><span>🇮🇳 India ${F(side('India').v, { decimals: 0 })}${side('India').raw ? ` (${esc(fmt(side('India').raw, 'INR', { decimals: 0 }))})` : ''}</span><span>🇲🇾 Malaysia ${F(side('Malaysia').v, { decimals: 0 })}</span></div>` : ''}</div>`; }).join('');
+  return `<section class="card"><div class="row"><h2>Investments &amp; insurance</h2><span class="sm muted nowrap">${F(act, { decimals: 0 })}${plan ? ` of ${F(plan, { decimals: 0 })}` : ''}</span></div>
+    <p class="xs muted">Money set aside for the future, kept apart from day-to-day expenses.</p>
+    ${inv}${insRows}</section>`;
+}
 // Investment card: one budget, Malaysia part and India part (sent via Instarem, then ₹ invested from ICICI).
 function investBlock(sum) {
   if (!sum.investTarget && !sum.investedMY && !sum.sentIndia && !sum.investedInr) return '';
@@ -390,18 +406,20 @@ function investBlock(sum) {
     ${part('Malaysia', '🇲🇾', sum.investedMY, sum.myTarget, 'Investments', 'var(--blue)')}
     ${part('India · sent', '🇮🇳', sum.sentIndia, sum.indiaTarget, esc(INV_IN), '#E08A2E', sum.investedInr ? `<div class="xs muted">Invested from ICICI this month: ${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}</div>` : '')}</div>`;
 }
-function ledgerLines({ income, cats, invest, india = 0 }) {
-  const left = income - cats - invest;
+function ledgerLines({ income, cats, invest, india = 0, ins = 0 }) {
+  const left = income - cats - invest - ins;
   return { left, html: `<div class="ledger">
     <div class="row"><span>Income</span><b>${F(income, { decimals: 0 })}</b></div>
-    <div class="row muted"><span>− Budget items</span><span>${F(cats, { decimals: 0 })}</span></div>
-    <div class="row muted"><span>− Investment${india ? ` <small>(Malaysia ${F(invest - india, { decimals: 0 })} · India ${F(india, { decimals: 0 })})</small>` : ''}</span><span>${F(invest, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Expenses</span><span>${F(cats, { decimals: 0 })}</span></div>
+    <div class="row muted"><span>− Investments & insurance${invest || ins ? ` <small>(investment ${F(invest, { decimals: 0 })}${india ? `: Malaysia ${F(invest - india, { decimals: 0 })}, India ${F(india, { decimals: 0 })}` : ''} · insurance ${F(ins, { decimals: 0 })})</small>` : ''}</span><span>${F(invest + ins, { decimals: 0 })}</span></div>
     <div class="row total ${left < 0 ? 'red' : left > 0 ? 'amber' : 'green'}"><span>${left < 0 ? 'Planned more than income' : left > 0 ? 'Not planned yet' : 'All of it is planned'}</span><b>${F(Math.abs(left), { decimals: 0 })}</b></div>
   </div>` };
 }
 function ledgerCard(sum) {
-  const cats = planItems(sum.plan).reduce((s, c) => s + convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp()), 0);
-  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget, india: sum.indiaTarget });
+  const lim = c => convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp());
+  const cats = planItems(sum.plan).filter(c => !isInsurance(c.name)).reduce((s, c) => s + lim(c), 0);
+  const ins = planItems(sum.plan).filter(c => isInsurance(c.name)).reduce((s, c) => s + lim(c), 0);
+  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget, india: sum.indiaTarget, ins });
   return `<section class="card"><div class="row"><h2>Plan ledger</h2><button class="link b" data-act="plan">${left > 0 ? 'Plan the rest' : 'Edit plan'}</button></div>${html}
     ${left > 0 ? '<p class="xs muted">Give it a job: add to a budget item, raise investing, or add a "Savings" item.</p>' : left < 0 ? '<p class="xs muted">Lower some limits or the investing goal so the plan fits your income.</p>' : ''}</section>`;
 }
@@ -1580,10 +1598,12 @@ function planDialog() {
   const upd = () => {
     const fd = Object.fromEntries(new FormData(form)), cur = fd.currency || disp();
     const toDisp = v => convert(Number(v || 0), cur, disp());
-    const cats = rows.reduce((s, _, i) => s + ((fd[`n${i}`] || '').trim() ? toDisp(fd[`l${i}`]) : 0), 0);
+    const nm = i => (fd[`n${i}`] || '').trim();
+    const cats = rows.reduce((s, _, i) => s + (nm(i) && !isInsurance(nm(i)) ? toDisp(fd[`l${i}`]) : 0), 0);
+    const ins = rows.reduce((s, _, i) => s + (nm(i) && isInsurance(nm(i)) ? toDisp(fd[`l${i}`]) : 0), 0);
     const inv = Number(fd.invest_target || 0), ind = Math.min(Number(fd.india_share || 0), inv);
     dlg.querySelector('.invsplit').textContent = inv ? `Malaysia ${fmt(inv - ind, cur, { decimals: 0 })} · India ${fmt(ind, cur, { decimals: 0 })}` : '';
-    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(inv), india: toDisp(ind) }).html;
+    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(inv), india: toDisp(ind), ins }).html;
   };
   form.addEventListener('input', upd); upd();
 }
