@@ -6,7 +6,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 
-export const TABLES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions'];
+export const TABLES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions', 'day_notes'];
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 

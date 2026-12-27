@@ -4,9 +4,9 @@ import { cycleFor, DEFAULT_CATEGORIES } from './budget.js';
 
 export function seedDemo(store) {
   try {
-    if (localStorage.getItem('hh:demo-v4')) return;
+    if (localStorage.getItem('hh:demo-v5')) return;
     Object.keys(localStorage).filter(k => k.startsWith('hh:')).forEach(k => localStorage.removeItem(k)); // older sample data
-    localStorage.setItem('hh:demo-v4', '1');
+    localStorage.setItem('hh:demo-v5', '1');
   } catch { /* storage blocked: seed in memory */ }
   const t = todayISO();
   const id = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -47,6 +47,16 @@ export function seedDemo(store) {
     { id: id(), kind: 'shop', title: 'Kids', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Diapers size 3', done: false }, { t: 'Wet wipes', done: true, by: 'Partner', at: new Date().toISOString() }, { t: 'Milk powder', done: false }, { t: 'Swimming float', done: false }] },
     { id: id(), kind: 'shop', title: 'Groceries', assignee: 'Anyone', repeat: 'none', done: false, steps: [{ t: 'Rice 5kg', done: false }, { t: 'Eggs', done: false }] },
   ];
+
+  tasks.push(
+    { id: id(), kind: 'habit', title: 'Read a few pages', target: 1, unit: 'times', assignee: 'Shu', repeat: 'daily', done: false, created_by_name: 'Shu' },
+    { id: id(), kind: 'goal', title: 'Read 24 books', target: 24, unit: 'books', steps: { start: 0, now: 9, step: 1 }, assignee: 'Shu', repeat: 'none', done: false, created_by_name: 'Shu' },
+    { id: id(), kind: 'goal', title: 'Run a half marathon', target: 21, unit: 'km', steps: { start: 3, now: 8, step: 0.5 }, assignee: 'Partner', repeat: 'none', done: false, created_by_name: 'Partner' },
+    { id: id(), kind: 'goal', title: 'Holiday fund', target: 12000, unit: 'RM', steps: { start: 0, now: 4500, step: 100 }, assignee: 'Shu', repeat: 'none', done: false, created_by_name: 'Shu' },
+    { id: id(), kind: 'plan', title: 'Dinner with friends', due_date: addDays(t, 2), steps: { time: '19:30' }, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: 'Partner' },
+    { id: id(), kind: 'plan', title: 'Dentist', due_date: t, steps: { time: '10:00' }, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: 'Shu' },
+  );
+  const day_notes = Array.from({ length: 60 }, (_, i) => ({ id: id(), owner: 'shu', day: addDays(t, -1 - i), mood: [1, 2, 2, 3, 1, 4, 2, 5, 3][(i * 5) % 9], journal: null })).filter((_, i) => i % 6 !== 4);
 
   // Eight weeks of ticked-off to-dos for the progress tracker.
   const task_log = [];
@@ -108,5 +118,5 @@ export function seedDemo(store) {
     v.forEach((value, k) => investment_values.push({ id: id(), investment_id: i.id, date: addMonths(t, k - 5), value }));
   }
 
-  store.importAll({ accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log });
+  store.importAll({ accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log, day_notes });
 }

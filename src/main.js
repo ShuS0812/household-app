@@ -5,11 +5,12 @@ import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills, holdPairs, HOLD_CAT } from './import/categorize.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
+import { createTodos } from './todos.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
 const store = createStore();
 const app = document.getElementById('app');
-const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions'];
+const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions', 'day_notes'];
 const state = {
   view: 'home',
   data: Object.fromEntries(TABLE_NAMES.map(t => [t, []])),
@@ -26,7 +27,7 @@ const fmtDate = iso => iso ? D(iso).toLocaleDateString('en-MY', { weekday: 'shor
 const fmtShort = iso => iso ? D(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
 // Preferences that change the numbers (month start, your names for own transfers, your exchange rate) are shared
 // between all devices through a 'setting' row in the suggestions table. The rest stays on this device.
-const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate', 'invNames'];
+const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate', 'invNames', 'words'];
 const PREFS_KEY = 'setting|prefs';
 const localSettings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
 const prefsRow = () => (state.data.suggestions || []).find(r => r.key === PREFS_KEY);
@@ -91,9 +92,10 @@ function go(view) { if (location.hash.slice(1) === view) route(); else location.
 async function refresh() {
   try {
     if (store.kind === 'supabase' && !store.signedIn) { render(); return; }
-    const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(() => [])));
+    const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(e => { if (t === 'day_notes') state.noDays = /does not exist|schema cache/i.test(e.message || ''); return []; })));
     TABLE_NAMES.forEach((t, i) => (state.data[t] = res[i]));
     state.me = await store.whoami();
+    state.loaded = true;
     await processInbox();
     await syncPrefs();
   } catch (e) { state.error = e.message || String(e); }
@@ -241,9 +243,14 @@ function curToggle(cls = '') {
 const back = (to, label) => `<a class="back" href="#${to}">${icon('left', 16)}${esc(label)}</a>`;
 const bankTag = a => a ? `<span class="bank b-${esc((a.bank || '').toLowerCase())}">${esc(a.bank || a.name)}</span>` : '';
 
+// A live update from the other phone must not wipe what's being typed: hold the redraw until the field is left.
+const typingNow = () => { const f = document.activeElement; return state.view === 'todos' && f?.matches?.('main.v-todos [data-keep]') && (f.dataset.keep === 'always' || f.value) ? f : null; };
+let held = false;
 function render() {
+  if (typingNow()) { held = true; return; }
+  held = false;
   if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
-  const views = { map: mapView, home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todosView, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
+  const views = { map: mapView, home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
   const v = views[state.view] ? state.view : 'home';
   const active = TAB_OF[v] || v;
   const badge = occurrences().filter(o => o.state === 'action').length;
@@ -918,7 +925,6 @@ function stepsBar(t) {
   const d = st.filter(x => x.done).length;
   return `<span class="steps"><span class="bar"><i style="width:${pct(d, st.length)}%"></i></span><small class="muted">${d}/${st.length} steps</small></span>`;
 }
-const weekStart = iso => { const d = D(iso); return addDays(iso, -((d.getDay() + 6) % 7)); }; // Monday
 const kindOf = t => t.kind || 'task';
 const plainTasks = () => state.data.tasks.filter(t => kindOf(t) === 'task');
 const habits = () => state.data.tasks.filter(t => kindOf(t) === 'habit');
@@ -926,128 +932,6 @@ const shopLists = () => state.data.tasks.filter(t => kindOf(t) === 'shop');
 const logDay = r => r.day || (r.at || '').slice(0, 10);
 const habitTotal = (h, day) => state.data.task_log.filter(r => r.task_id === h.id && logDay(r) === day).reduce((s, r) => s + Number(r.amount ?? 1), 0);
 const fmtNum = n => Number(n || 0).toLocaleString('en-MY', { maximumFractionDigits: 1 });
-
-function habitsTab() {
-  const t0 = today();
-  const list = habits();
-  return `${byAdder(list, h => {
-    const target = Number(h.target) || 1, unit = h.unit || 'times';
-    const tot = habitTotal(h, t0);
-    const days = Array.from({ length: 7 }, (_, i) => addDays(t0, i - 6));
-    const vals = days.map(d => habitTotal(h, d));
-    let streak = 0; for (let d = tot >= target ? t0 : addDays(t0, -1); habitTotal(h, d) >= target; d = addDays(d, -1)) streak++;
-    const hit = vals.filter(v => v >= target).length;
-    const quick = unit === 'steps' ? [1000, 5000] : unit === 'km' ? [1, 5] : unit === 'minutes' ? [10, 30] : [1];
-    const who = h.assignee && h.assignee !== 'Anyone' ? h.assignee : null;
-    return `<section class="card habit" ${adderStyle(h)}>
-      <div class="row"><button class="plain grow" data-act="habit-edit" data-id="${h.id}"><b>${esc(h.title)}</b><br><small class="muted">${who ? `${esc(who)} · ` : ''}goal ${fmtNum(target)} ${esc(unit)} a day${streak ? ` · 🔥 ${streak} day${streak > 1 ? 's' : ''}` : ''}</small></button>
-        <span class="right"><b class="${tot >= target ? 'green' : ''}">${fmtNum(tot)}</b><br><small class="muted">of ${fmtNum(target)}</small></span></div>
-      <div class="bar"><i style="width:${Math.min(100, pct(tot, target))}%"></i></div>
-      <div class="hweek">${days.map((d, i) => `<span title="${esc(fmtShort(d))}: ${fmtNum(vals[i])}"><i class="${vals[i] >= target ? 'hit' : ''}" style="height:${Math.max(3, Math.min(1, vals[i] / target) * 36)}px"></i><small class="xs muted">${'SMTWTFS'[D(d).getDay()]}</small></span>`).join('')}<small class="xs muted hsum">${hit}/7 days</small></div>
-      <div class="actions wrap">${quick.map(q => `<button class="chip" data-act="habit-add" data-id="${h.id}" data-n="${q}">+${fmtNum(q)}</button>`).join('')}<button class="chip" data-act="habit-log" data-id="${h.id}">Enter today's ${esc(unit)}</button></div>
-    </section>`;
-  }) || `<p class="empty">Add something you want to do regularly, like walking 8,000 steps or running 3 km.</p>`}
-    <button class="chip" data-act="habit-new">${icon('plus', 14)} New habit</button>
-    <details class="card sm"><summary><b>Steps from your iPhone automatically</b></summary>
-      <p>A website can't read Apple Health directly, but an iPhone Shortcut can send today's steps here. In the Shortcuts app: Automation → Time of Day (e.g. 9 pm, Run Immediately) →
-      <i>Find Health Samples</i> (Type: Steps, Start Date: is today) → <i>Calculate Statistics</i> (Sum) → <i>URL</i>: <code>${esc(location.origin + location.pathname)}#habit?name=Walking&amp;set=</code> followed by the Statistics result → <i>Open URLs</i>.</p>
-      <p class="muted">Use your habit's exact name. "set" replaces today's number rather than adding to it. It opens in Safari, so sign in to the app in Safari once.</p></details>`;
-}
-
-function shopTab() {
-  const lists = shopLists();
-  return `${byAdder(lists, l => {
-    const items = l.steps || [];
-    const left = items.filter(x => !x.done), got = items.filter(x => x.done);
-    return `<section class="card shop" ${adderStyle(l)}>
-      <div class="row"><button class="plain grow" data-act="shop-edit" data-id="${l.id}"><b>${esc(l.title)}</b><br><small class="muted">${left.length} to buy${got.length ? ` · ${got.length} bought` : ''}</small></button>
-        ${got.length ? `<button class="link sm" data-act="shop-clear" data-id="${l.id}">Clear bought</button>` : ''}</div>
-      <ul class="items">${[...left, ...got].map(x => { const i = items.indexOf(x); return `<li class="${x.done ? 'got' : ''}">
-        <span class="grow">${x.who ? `<span class="dot" style="background:${personColor(x.who)}" title="Added by ${esc(x.who)}"></span> ` : ''}${esc(x.t)}${x.done && x.by ? ` <small class="muted">· ${esc(x.by)}</small>` : ''}</span>
-        <span class="yn" role="group" aria-label="Bought?"><button class="${x.done ? 'on yes' : ''}" data-act="item-yes" data-id="${l.id}" data-i="${i}" aria-pressed="${!!x.done}">Yes</button><button class="${!x.done ? 'on no' : ''}" data-act="item-no" data-id="${l.id}" data-i="${i}" aria-pressed="${!x.done}">No</button></span></li>`; }).join('')}</ul>
-      <form class="quick" data-form="item-add" data-id="${l.id}"><label class="grow"><span class="sr">Add item</span><input name="t" placeholder="Add an item…" required autocomplete="off"></label><button>Add</button></form>
-    </section>`;
-  }) || `<p class="empty">Make a list, like "Kids" or "Groceries", and tick items Yes as they're bought.</p>`}
-    <button class="chip" data-act="shop-new">${icon('plus', 14)} New list</button>`;
-}
-
-// Everything ticked off, as {day, by, type}: tasks done, habit goals met, shopping bought.
-function wins(fromDay) {
-  const out = [];
-  for (const r of state.data.task_log) {
-    const t = find('tasks', r.task_id);
-    if (t && kindOf(t) !== 'task') continue;
-    const d = (r.at || '').slice(0, 10);
-    if (d >= fromDay) out.push({ day: d, by: r.by_name, type: 'task' });
-  }
-  for (const h of habits()) {
-    const target = Number(h.target) || 1, byDay = {};
-    for (const r of state.data.task_log) if (r.task_id === h.id && logDay(r) >= fromDay) byDay[logDay(r)] = (byDay[logDay(r)] || 0) + Number(r.amount ?? 1);
-    for (const [d, v] of Object.entries(byDay)) if (v >= target) out.push({ day: d, by: h.assignee && h.assignee !== 'Anyone' ? h.assignee : null, type: 'habit' });
-  }
-  for (const l of shopLists()) for (const x of l.steps || []) if (x.done && x.at && x.at.slice(0, 10) >= fromDay) out.push({ day: x.at.slice(0, 10), by: x.by, type: 'shop' });
-  return out;
-}
-function todoProgress() {
-  const t0 = today(), wk = weekStart(t0), wkEnd = addDays(wk, 6);
-  const all = wins(addDays(wk, -7 * 7 - 60));
-  const today_ = all.filter(w => w.day === t0), week = all.filter(w => w.day >= wk && w.day <= t0);
-  const hs = habits();
-  const habitLeftToday = hs.filter(h => habitTotal(h, t0) < (Number(h.target) || 1)).length;
-  let habitLeftWeek = 0;
-  for (let d = t0; d <= wkEnd; d = addDays(d, 1)) habitLeftWeek += hs.filter(h => habitTotal(h, d) < (Number(h.target) || 1)).length;
-  const openToday = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= t0).length + habitLeftToday;
-  const openWeek = plainTasks().filter(t => !t.done && t.due_date && t.due_date <= wkEnd).length + habitLeftWeek;
-  const nT = today_.filter(w => w.type !== 'shop').length, nW = week.filter(w => w.type !== 'shop').length;
-  const pToday = nT + openToday ? nT / (nT + openToday) : 1;
-  const pWeek = nW + openWeek ? nW / (nW + openWeek) : 1;
-  const ppl = people();
-  const weeks = [];
-  for (let i = 7; i >= 0; i--) {
-    const a = addDays(wk, -7 * i), b = addDays(a, 6);
-    const rows = all.filter(w => w.day >= a && w.day <= b);
-    weeks.push({ label: `${D(a).getDate()}/${D(a).getMonth() + 1}`, n: rows.length, by: [...ppl.map(p => rows.filter(r => r.by === p).length), rows.filter(r => !ppl.includes(r.by)).length] });
-  }
-  const max = Math.max(1, ...weeks.map(w => w.n));
-  let streak = 0; const days = new Set(all.map(w => w.day));
-  for (let d = days.has(t0) ? t0 : addDays(t0, -1); days.has(d); d = addDays(d, -1)) streak++;
-  const overdue = plainTasks().filter(t => !t.done && t.due_date && t.due_date < t0).length;
-  const count = (list, type) => list.filter(w => w.type === type).length;
-  const ring = (p, label, sub) => `<div class="ringw"><svg viewBox="0 0 36 36" class="ring" role="img" aria-label="${label} ${Math.round(p * 100)}%"><circle cx="18" cy="18" r="15.5" class="trk"/><circle cx="18" cy="18" r="15.5" class="val" stroke-dasharray="${(p * 97.4).toFixed(1)} 97.4"/><text x="18" y="21.5">${Math.round(p * 100)}%</text></svg><div><b>${label}</b><br><small class="muted">${sub}</small></div></div>`;
-  const colors = [...ppl.map(personColor), 'var(--grey)'];
-  return `<section class="card prog">
-    <div class="rings">${ring(pToday, 'Today', `${nT} done · ${openToday} left`)}${ring(pWeek, 'This week', `${nW} done · ${openWeek} left`)}</div>
-    <div class="sm muted">This week: ${count(week, 'task')} task${count(week, 'task') === 1 ? '' : 's'} done · ${count(week, 'habit')} habit goal${count(week, 'habit') === 1 ? '' : 's'} met · ${count(week, 'shop')} item${count(week, 'shop') === 1 ? '' : 's'} bought</div>
-    <div class="row sm"><span>${streak ? `🔥 ${streak}-day streak` : 'Tick one off to start a streak'}</span>${overdue ? `<span class="red b">${overdue} task${overdue > 1 ? 's' : ''} overdue</span>` : '<span class="green b">Nothing overdue</span>'}</div>
-    <div class="wk">${weeks.map((w, i) => `<div class="colw"><span class="xs">${w.n || ''}</span><span class="wkbar" style="height:${Math.max(2, (w.n / max) * 64)}px">${w.by.map((n, k) => n ? `<i style="flex:${n};background:${colors[k]}"></i>` : '').join('')}</span><span class="xs muted wkl">${i === 7 ? 'Now' : w.label}</span></div>`).join('')}</div>
-    <div class="legend">${ppl.map(p => `<span><i style="background:${personColor(p)}"></i>${esc(p)} ${week.filter(r => r.by === p).length} this week</span>`).join('')}<span>Everything ticked off per week (tasks, habit goals, shopping), last 8 weeks</span></div>
-  </section>`;
-}
-function todosView() {
-  const f = state.taskFilter;
-  const [a, b] = people();
-  const tab = state.todoTab || 'tasks';
-  const tabs = `<div class="seg big3">${[['tasks', 'Tasks'], ['habits', 'Habits'], ['shop', 'Shopping']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="todo-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
-  if (tab === 'habits') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${habits().filter(h => habitTotal(h, today()) >= (Number(h.target) || 1)).length}/${habits().length} goals met today</span></header>${todoProgress()}${tabs}${habitsTab()}`;
-  if (tab === 'shop') return `<header class="top"><h1>To-dos</h1><span class="sm muted">${shopLists().reduce((n, l) => n + (l.steps || []).filter(x => !x.done).length, 0)} to buy</span></header>${todoProgress()}${tabs}${shopTab()}`;
-  const tasks = plainTasks().filter(t => f === 'all' || (f === 'chores' ? t.repeat && t.repeat !== 'none' : t.assignee === f));
-  const open = plainTasks().filter(t => !t.done).length;
-  const doneToday = plainTasks().filter(t => (t.done_at || t.last_done_at || '').slice(0, 10) === today()).length;
-  const week = addDays(today(), 7);
-  const byDue = (x, y) => (x.due_date || '').localeCompare(y.due_date || '');
-  const groups = [
-    ['Today and overdue', tasks.filter(t => !t.done && (!t.due_date || t.due_date <= today())).sort(byDue)],
-    ['This week', tasks.filter(t => !t.done && t.due_date > today() && t.due_date <= week).sort(byDue)],
-    ['Later', tasks.filter(t => !t.done && t.due_date > week).sort(byDue)],
-    ['Done', tasks.filter(t => t.done).sort((x, y) => (y.done_at || '').localeCompare(x.done_at || '')).slice(0, 10)],
-  ];
-  return `<header class="top"><h1>To-dos</h1><span class="sm muted">${open} open · ${doneToday} done today</span></header>
-    ${todoProgress()}${tabs}
-    <form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do, e.g. Book health screening" required autocomplete="off"></label><button class="primary">Add</button></form>
-    <div class="seg">${[['all', 'Everyone'], [a, a], [b, b], ['chores', 'Chores']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="task-filter" data-f="${esc(k)}">${esc(l)}</button>`).join('')}</div>
-    ${groups.filter(g => g[1].length).map(([title, list]) => `<h2 class="sm muted">${title}</h2>${list.map(taskItem).join('')}`).join('') || '<p class="empty">Nothing here yet.</p>'}
-    <p class="sm muted">Tap a to-do to set who, when and whether it repeats. Yes on a repeating chore moves it to the next date.</p>`;
-}
 
 // ---------- Accounts ----------
 function accountsView() {
@@ -1452,10 +1336,10 @@ async function habitSet(h, value, { add = false, day = today() } = {}) {
   for (const r of mine) await store.remove('task_log', r.id);
   if (value) await store.insert('task_log', { task_id: h.id, title: h.title, by_name: state.me.name, at: new Date().toISOString(), day, amount: value });
 }
-function habitLogDialog(h) {
+function habitLogDialog(h, day = today()) {
   openDialog(`<h2>${esc(h.title)}</h2><p class="sm muted">Total for the day. This replaces what's logged for that day.</p>
-    <div class="pair"><label>${esc(h.unit || 'times')}<input name="v" type="number" step="any" min="0" value="${habitTotal(h, today()) || ''}" required inputmode="decimal"></label>
-    <label>Day<input name="day" type="date" value="${today()}" max="${today()}" required></label></div>${btns(false)}`,
+    <div class="pair"><label>${esc(h.unit || 'times')}<input name="v" type="number" step="any" min="0" value="${habitTotal(h, day) || ''}" required inputmode="decimal"></label>
+    <label>Day<input name="day" type="date" value="${day}" max="${today()}" required></label></div>${btns(false)}`,
   (_b, fd) => habitSet(h, Number(fd.v), { day: fd.day }));
 }
 function shopDialog(l = {}) {
@@ -1505,10 +1389,10 @@ function txDialog(t = {}) {
 }
 
 // Reset: two confirmations, the second needs RESET typed.
-const RESET_ORDER = ['investment_values', 'investments', 'bill_events', 'bills', 'task_log', 'tasks', 'transactions', 'accounts', 'budget_plans', 'inbox', 'payee_rules', 'suggestions'];
+const RESET_ORDER = ['investment_values', 'investments', 'bill_events', 'bills', 'task_log', 'tasks', 'transactions', 'accounts', 'budget_plans', 'inbox', 'payee_rules', 'suggestions', 'day_notes'];
 function resetStep1() {
   openDialog(`<h2>Reset all data?</h2>
-    <p>This deletes everything in the app for <b>both</b> of you: transactions, budget plans, bills and reminders, accounts, investments, to-dos, habits, shopping lists and mapping rules.</p>
+    <p>This deletes everything in the app for <b>both</b> of you: transactions, budget plans, bills and reminders, accounts, investments, to-dos, habits, shopping lists, goals, plans and mapping rules. It also deletes your own mood and journal, but not the other person's.</p>
     <p class="sm muted">Your logins stay. Tap "Back up first" in Settings if you might want it back.</p>
     <label class="inline"><input type="checkbox" name="keep" checked> Keep settings (Google Sheet link, month start day, exchange rate, names)</label>
     <div class="actions"><button class="danger" value="next">Continue</button><button value="cancel" formnovalidate>Cancel</button></div>`,
@@ -1805,11 +1689,23 @@ async function readScreenshot(input) {
   } catch (e) { state.busy = null; state.error = `Couldn't read that picture: ${e.message || e}`; render(); }
 }
 
+// ---------- To-dos tab ----------
+const todos = createTodos({ state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
+  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, fmtNum, settings, saveSettings });
+app.addEventListener('input', e => { if (e.target.id === 'journal') todos.typed(e.target); });
+app.addEventListener('focusout', e => {
+  if (!e.target.hasAttribute?.('data-keep')) return;
+  if (e.target.id === 'journal') todos.flushJournal();
+  setTimeout(() => { if (held) render(); }, 300); // after the tap that moved the focus has landed
+});
+window.addEventListener('pagehide', () => todos.flushJournal());
+
 // ---------- events ----------
 app.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'INPUT') return;
   const { act: a, id, bill, due } = el.dataset;
+  typingNow()?.blur(); // iPhones keep the field focused when a button is tapped
   const me = state.me.name, now = new Date().toISOString();
   const ev = status => act(async () => {
     const ex = state.data.bill_events.find(x => x.bill_id === bill && x.due_date === due);
@@ -1841,9 +1737,7 @@ app.addEventListener('click', e => {
     }),
     'task-edit': () => taskDialog(find('tasks', id)), 'task-new': () => taskDialog(),
     'task-filter': () => { state.taskFilter = el.dataset.f; render(); },
-    'todo-tab': () => { state.todoTab = el.dataset.t; render(); },
-    'habit-new': () => habitDialog(), 'habit-edit': () => habitDialog(find('tasks', id)), 'habit-log': () => habitLogDialog(find('tasks', id)),
-    'habit-add': () => act(() => habitSet(find('tasks', id), Number(el.dataset.n), { add: true })),
+    'habit-new': () => habitDialog(), 'habit-edit': () => habitDialog(find('tasks', id)),
     'shop-new': () => shopDialog(), 'shop-edit': () => shopDialog(find('tasks', id)),
     'shop-clear': () => act(async () => { const l = find('tasks', id); await store.update('tasks', id, { steps: (l.steps || []).filter(x => !x.done) }); }),
     'item-yes': () => act(() => setItem(id, Number(el.dataset.i), { done: true, by: me, at: new Date().toISOString() })),
@@ -1871,6 +1765,7 @@ app.addEventListener('click', e => {
     wipe: () => openDialog(`<h2>Erase everything on this device?</h2><p>This can't be undone. Back up first if unsure.</p><div class="actions"><button class="danger" value="save">Erase</button><button value="cancel" formnovalidate>Cancel</button></div>`,
       async () => { store.importAll(Object.fromEntries(TABLE_NAMES.map(t => [t, []]))); await refresh(); }),
     signout: () => store.signOut(),
+    ...todos.actions(el),
   };
   H[a]?.();
 });
@@ -1929,10 +1824,12 @@ app.addEventListener('submit', e => {
     const l = find('tasks', form.dataset.id);
     const items = fd.t.split(',').map(x => x.trim()).filter(Boolean).map(t => ({ t, done: false, who: state.me.name }));
     form.reset();
+    const keep = document.activeElement?.name === 't';
     l.steps = [...(l.steps || []), ...items]; render();
+    if (keep) app.querySelector(`form[data-form="item-add"][data-id="${l.id}"] input`)?.focus();
     act(() => store.update('tasks', l.id, { steps: l.steps }));
   }
-  else if (kind === 'task-quick') act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null }));
+  else if (kind === 'task-quick') { form.reset(); act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null })); }
   else if (kind === 'sheet') act(async () => { await saveSheetConf({ url: fd.url.trim(), token: fd.token.trim() }); await refresh(); await syncSheet(); });
   else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
   else if (kind === 'own') {
@@ -1958,6 +1855,8 @@ app.addEventListener('submit', e => {
 // ---------- routing, push, start ----------
 function route() {
   if (location.hash.startsWith('#habit?')) { habitFromUrl(new URLSearchParams(location.hash.slice(7))); return; }
+  if (location.hash.startsWith('#planner?')) { plannerFromUrl(location.hash.slice(9)); return; }
+  if (state.view === 'todos') todos.flushJournal();
   state.view = (location.hash.slice(1) || 'home').split('-')[0];
   if (state.view !== 'map') state.mapCat = null; // the "payments under one item" view ends when you leave Map
   state.error = null;
@@ -1986,7 +1885,7 @@ async function habitFromUrl(q, tries = 0) {
   const name = (q.get('name') || '').trim().toLowerCase();
   const h = habits().find(x => x.title.trim().toLowerCase() === name);
   if (!h && tries < 20 && !(state.data.tasks || []).length) return setTimeout(() => habitFromUrl(q, tries + 1), 500);
-  state.todoTab = 'habits';
+  state.todoTab = 'today'; state.day = null;
   history.replaceState(null, '', '#todos');
   state.view = 'todos';
   if (!h) { state.error = `No habit called "${q.get('name')}". Check the name in the Shortcut.`; render(); return; }
@@ -1994,12 +1893,19 @@ async function habitFromUrl(q, tries = 0) {
   if (!Number.isNaN(v)) await act(() => habitSet(h, Math.round(v * 100) / 100, { add: q.has('add') }), `${h.title}: ${fmtNum(v)} ${h.unit || ''} logged`);
   render();
 }
+// Planner link: #planner?d=<json>. Waits until you're signed in and data has loaded, then asks before adding.
+function plannerFromUrl(raw, tries = 0) {
+  if (!state.loaded) { if (!tries) render(); if (tries < 600) setTimeout(() => plannerFromUrl(raw, tries + 1), 500); return; }
+  history.replaceState(null, '', '#todos');
+  state.view = 'todos'; render();
+  todos.importLink(raw);
+}
 // After a new version is deployed, old pages can't load parts of the old one: reload once to pick up the new version.
 window.addEventListener('vite:preloadError', e => {
   try { if (sessionStorage.getItem('hh:reloaded') === String(Math.floor(Date.now() / 60000))) return; sessionStorage.setItem('hh:reloaded', String(Math.floor(Date.now() / 60000))); } catch {}
   e.preventDefault(); location.reload();
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) todos.flushJournal(); else refresh(); });
 setInterval(notifyDueBills, 60 * 60 * 1000);
 
 async function subscribePush() {
