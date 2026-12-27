@@ -388,3 +388,4 @@ dialog.picker input[type=search] { width: 100%; }
 .cattbl tr.subrow td { font-size: 12px; padding-top: 3px; padding-bottom: 3px; border-bottom-style: dashed; } .cattbl tr.subrow td:first-child { padding-left: 14px; }
 .sidesplit { gap: 14px; justify-content: flex-start; margin-top: 3px; }
 .nowrap { white-space: nowrap; }
+.invtbl td.num small { font-size: 11px; } .invtbl th.num { white-space: nowrap; }

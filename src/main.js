@@ -381,19 +381,26 @@ function catTable(sum, opts = {}) {
       <td class="num">${n(c.limit || 0)}</td><td class="num ${p > 1 && !c.moved ? 'red' : p > 0.85 && !c.moved ? 'amber' : ''}">${n(c.spent || 0)}</td><td class="num muted">${pc(c.bpct)}</td><td class="num muted">${pc(c.spct)}</td></tr>${splitRows(c)}`; }).join('')}
     </tbody><tfoot><tr><td class="b5">Total <small class="muted">${esc(disp() === 'INR' ? '₹' : 'RM')}</small></td><td class="num b5">${n(totB)}</td><td class="num b5">${n(totS)}</td><td class="num muted">100%</td><td class="num muted">100%</td></tr></tfoot></table></div>`;
 }
+// Investments & insurance as a small table: Malaysia / India / Total, actual against plan.
 function investInsCard(sum) {
   const ins = sum.cats.filter(c => isInsurance(c.name) && (c.limit || c.spent));
-  const insPlan = ins.reduce((a, c) => a + (c.limit || 0), 0), insAct = ins.reduce((a, c) => a + (c.spent || 0), 0);
-  const plan = sum.investTarget + insPlan, act = sum.invested + insAct;
-  const inv = investBlock(sum);
-  if (!inv && !ins.length) return '';
-  const side = k => sum.bySide?.[catKey('Insurance')]?.[k] || { v: 0, raw: 0 };
-  const insRows = ins.map(c => { const p = c.limit ? c.spent / c.limit : null; return `<div class="cat tap" data-act="cat-tx" data-c="${esc(c.name)}" role="button" tabindex="0"><div class="row sm"><span class="b5">${esc(c.name)} <span class="muted">›</span></span><span class="muted">${F(c.spent, { decimals: 0 })}${c.limit ? ` of ${F(c.limit, { decimals: 0 })}` : ''}</span></div>
-    <div class="bar"><i style="width:${Math.min(100, (p ?? 1) * 100)}%;background:#6A4FB3"></i></div>
-    ${/^insurance$/i.test(c.name.trim()) ? `<div class="row xs muted sidesplit"><span>🇮🇳 India ${F(side('India').v, { decimals: 0 })}${side('India').raw ? ` (${esc(fmt(side('India').raw, 'INR', { decimals: 0 }))})` : ''}</span><span>🇲🇾 Malaysia ${F(side('Malaysia').v, { decimals: 0 })}</span></div>` : ''}</div>`; }).join('');
-  return `<section class="card"><div class="row"><h2>Investments &amp; insurance</h2><span class="sm muted nowrap">${F(act, { decimals: 0 })}${plan ? ` of ${F(plan, { decimals: 0 })}` : ''}</span></div>
-    <p class="xs muted">Money set aside for the future, kept apart from day-to-day expenses.</p>
-    ${inv}${insRows}</section>`;
+  if (!ins.length && !sum.investTarget && !sum.invested) return '';
+  const insSide = k => ins.reduce((a, c) => { const x = sum.bySide?.[catKey(c.name)]?.[k] || { v: 0, raw: 0 }; return { v: a.v + x.v, raw: a.raw + x.raw }; }, { v: 0, raw: 0 });
+  const insPlan = ins.reduce((a, c) => a + (c.limit || 0), 0);
+  const invIN = sum.invested - sum.investedMY, insMY = insSide('Malaysia'), insIN = insSide('India');
+  const n = v => Math.round(v).toLocaleString('en-MY');
+  const inr = v => v ? `<br><small class="muted">${esc(fmt(v, 'INR', { decimals: 0 }))}</small>` : '';
+  const cell = (v, target, extra = '') => { const cls = target && v > target ? 'red' : ''; return `<td class="num"><span class="${cls}">${n(v)}</span>${target ? `<small class="muted"> / ${n(target)}</small>` : ''}${extra}</td>`; };
+  const tot = { my: sum.investedMY + insMY.v, in: invIN + insIN.v };
+  const noShare = !sum.indiaTarget && invIN > 0 && sum.investTarget;
+  return `<section class="card"><div class="row"><h2>Investments &amp; insurance</h2><button class="link b" data-act="plan">Edit plan</button></div>
+    <p class="xs muted">Money set aside for the future, kept apart from day-to-day expenses. Actual / plan in ${esc(disp() === 'INR' ? '₹' : 'RM')}; India also in ₹.</p>
+    <div class="tblwrap"><table class="cattbl invtbl"><thead><tr><th></th><th class="num">🇲🇾 Malaysia</th><th class="num">🇮🇳 India</th><th class="num">Total</th></tr></thead><tbody>
+      <tr class="tap" data-act="cat-tx" data-c="Investments"><td class="b5">Investment ›</td>${cell(sum.investedMY, sum.myTarget)}${cell(invIN, sum.indiaTarget, inr(sum.investedInr))}${cell(sum.investedMY + invIN, sum.investTarget)}</tr>
+      ${ins.length ? `<tr class="tap" data-act="cat-tx" data-c="${esc(ins[0].name)}"><td class="b5">Insurance ›</td>${cell(insMY.v, 0)}${cell(insIN.v, 0, inr(insIN.raw))}${cell(insMY.v + insIN.v, insPlan)}</tr>` : ''}
+    </tbody><tfoot><tr><td class="b5">Total</td><td class="num b5">${n(tot.my)}</td><td class="num b5">${n(tot.in)}</td><td class="num b5">${n(tot.my + tot.in)}${sum.investTarget + insPlan ? `<small class="muted"> / ${n(sum.investTarget + insPlan)}</small>` : ''}</td></tr></tfoot></table></div>
+    ${noShare ? `<p class="xs amber">India is investing but your plan puts the whole investment budget in Malaysia. Set "Of which to India" in Edit plan.</p>` : ''}
+    ${sum.sentIndia ? `<p class="xs muted">Sent to India via Instarem for investing: ${F(sum.sentIndia, { decimals: 0 })}</p>` : ''}</section>`;
 }
 // Investment card: one budget, Malaysia part and India part (sent via Instarem, then ₹ invested from ICICI).
 function investBlock(sum) {
