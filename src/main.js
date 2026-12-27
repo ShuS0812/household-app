@@ -149,21 +149,6 @@ const planItems = plan => (plan?.categories || DEFAULT_CATEGORIES).filter(c => !
 // One investment budget (plan.invest_target, in the plan's currency) with the share sent to India kept as a hidden entry.
 const SHARE_KEY = '__india_share';
 const INV_IN = 'Invest in India'; // map Instarem transfers meant for investing here
-// What was in the Malaysian bank accounts (not cards, not ICICI) at the start of the budget month, from statement balances.
-function openingBalanceMY(start) {
-  // Latest statement balance of each account, moved to the start date using the payments in between.
-  let total = 0; const parts = [];
-  for (const a of state.data.accounts) {
-    if (a.currency !== 'MYR' || /card|icici/i.test(`${a.name} ${a.bank}`) || a.balance == null || !a.balance_date) continue;
-    const mine = state.data.transactions.filter(t => t.account_id === a.id);
-    // Balance is from a later date: take back what moved since the start. From an earlier date: add what moved before the start.
-    const back = mine.filter(t => t.date >= start && t.date <= a.balance_date).reduce((x, t) => x + Number(t.amount), 0);
-    const fwd = mine.filter(t => t.date > a.balance_date && t.date < start).reduce((x, t) => x + Number(t.amount), 0);
-    const v = Number(a.balance) - back + fwd;
-    total += v; parts.push(`${a.name} ${fmt(v, 'MYR', { decimals: 0 })}`);
-  }
-  return { total, parts };
-}
 const indiaShare = plan => Number((plan?.categories || []).find(c => c.name === SHARE_KEY)?.limit || 0);
 const indiaGoal = plan => Number((plan?.categories || []).find(c => c.name === IN_KEY)?.limit || 0);
 function cycleSummary(cyc) {
@@ -189,9 +174,7 @@ function cycleSummary(cyc) {
   const billsAll = occ.reduce((s, o) => s + inDisp(o.bill.amount, o.bill.currency), 0);
   const billList = occ.map(o => ({ bill: o.bill, v: inDisp(o.bill.amount, o.bill.currency) }));
   const pc = plan?.currency || 'MYR';
-  // Shu's rule: everything left in CIMB + Maybank on the first day of the budget month is added to the plan.
-  const carry = plan ? convert(openingBalanceMY(cyc.start).total, 'MYR', disp()) : 0;
-  const planIncome = plan ? convert(plan.income, pc, disp()) + carry : income;
+  const planIncome = plan ? convert(plan.income, pc, disp()) : income;
   // Money moved to an item like "Transfer to India" counts against that item but isn't spending.
   const cats = planItems(plan).map(c => ({ name: c.name, limit: convert(c.limit, pc, disp()), spent: (spentBy[catKey(c.name)] || 0) + (movedBy[catKey(c.name)] || 0), moved: !!movedBy[catKey(c.name)] }));
   for (const [k, v] of Object.entries(spentBy)) if (!cats.some(c => catKey(c.name) === k)) cats.push({ name: names[k], limit: 0, spent: v });
@@ -200,7 +183,7 @@ function cycleSummary(cyc) {
   const investTarget = plan?.invest_target ? convert(plan.invest_target, pc, disp()) : 0;
   const investTargetInr = indiaGoal(plan);
   const indiaTarget = Math.min(investTarget, convert(indiaShare(plan), pc, disp())), myTarget = investTarget - indiaTarget;
-  return { plan, carry, cats, bySide, spent, spentMY, income, invested, investedMY, investedInr, moved, sentIndia, indiaTarget, myTarget, billsDue, billsAll, billList, planIncome, investTarget, investTargetInr,
+  return { plan, cats, bySide, spent, spentMY, income, invested, investedMY, investedInr, moved, sentIndia, indiaTarget, myTarget, billsDue, billsAll, billList, planIncome, investTarget, investTargetInr,
     // Shu: the budget is planned vs actually paid. Bills are paid out of the planned items, so pending bills aren't subtracted.
     // Malaysian money: India spending and investing are paid from what was moved to India.
     left: planIncome - spentMY - investedMY - moved, unplanned: planIncome - planned - investTarget };
@@ -425,11 +408,10 @@ function investBlock(sum) {
     ${part('Malaysia', '🇲🇾', sum.investedMY, sum.myTarget, 'Investments', 'var(--blue)')}
     ${part('India', '🇮🇳', indiaDone, sum.indiaTarget, 'Investments', '#E08A2E', `<div class="xs muted">${sum.investedInr ? `${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))} invested from ICICI` : 'Nothing invested from ICICI yet'}${sum.sentIndia ? ` · ${F(sum.sentIndia, { decimals: 0 })} sent via Instarem` : ''}</div>`)}</div>`;
 }
-function ledgerLines({ income, cats, invest, india = 0, ins = 0, carry = 0 }) {
-  const left = income + carry - cats - invest - ins;
+function ledgerLines({ income, cats, invest, india = 0, ins = 0 }) {
+  const left = income - cats - invest - ins;
   return { left, html: `<div class="ledger">
     <div class="row"><span>Income</span><b>${F(income, { decimals: 0 })}</b></div>
-    ${carry ? `<div class="row"><span>+ Carried over</span><b>${F(carry, { decimals: 0 })}</b></div>` : ''}
     <div class="row muted"><span>− Expenses</span><span>${F(cats, { decimals: 0 })}</span></div>
     <div class="row muted"><span>− Investments & insurance${invest || ins ? ` <small>(investment ${F(invest, { decimals: 0 })}${india ? `: Malaysia ${F(invest - india, { decimals: 0 })}, India ${F(india, { decimals: 0 })}` : ''} · insurance ${F(ins, { decimals: 0 })})</small>` : ''}</span><span>${F(invest + ins, { decimals: 0 })}</span></div>
     <div class="row total ${left < 0 ? 'red' : left > 0 ? 'amber' : 'green'}"><span>${left < 0 ? 'Planned more than income' : left > 0 ? 'Not planned yet' : 'All of it is planned'}</span><b>${F(Math.abs(left), { decimals: 0 })}</b></div>
@@ -439,7 +421,7 @@ function ledgerCard(sum) {
   const lim = c => convert(Number(c.limit) || 0, sum.plan.currency || 'MYR', disp());
   const cats = planItems(sum.plan).filter(c => !isInsurance(c.name)).reduce((s, c) => s + lim(c), 0);
   const ins = planItems(sum.plan).filter(c => isInsurance(c.name)).reduce((s, c) => s + lim(c), 0);
-  const { left, html } = ledgerLines({ income: sum.planIncome - sum.carry, carry: sum.carry, cats, invest: sum.investTarget, india: sum.indiaTarget, ins });
+  const { left, html } = ledgerLines({ income: sum.planIncome, cats, invest: sum.investTarget, india: sum.indiaTarget, ins });
   return `<section class="card"><div class="row"><h2>Plan ledger</h2><button class="link b" data-act="plan">${left > 0 ? 'Plan the rest' : 'Edit plan'}</button></div>${html}
     ${left > 0 ? '<p class="xs muted">Give it a job: add to a budget item, raise investing, or add a "Savings" item.</p>' : left < 0 ? '<p class="xs muted">Lower some limits or the investing goal so the plan fits your income.</p>' : ''}</section>`;
 }
@@ -1600,7 +1582,6 @@ function planDialog() {
   const rows = [...planItems(base), ...actualOnly].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).concat([{ name: '', limit: '' }, { name: '', limit: '' }]);
   const dlg = openDialog(`<h2>Plan ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</h2>
     <div class="pair"><label>Expected income<input name="income" type="number" step="0.01" value="${esc(base.income)}" placeholder="Take-home, both"></label><label>Currency${curSel(base.currency || disp())}</label></div>
-    ${(() => { const ob = openingBalanceMY(cyc.start); return `<p class="sm">Carried over: <b>${esc(fmt(ob.total, 'MYR', { decimals: 0 }))}</b> <span class="xs muted">${ob.parts.length ? `left in ${esc(ob.parts.join(' · '))} before ${fmtShort(cyc.start)}, added automatically` : 'no statement balance before this budget month yet'}</span></p><input type="hidden" name="carry" value="${Math.round(ob.total * 100) / 100}">`; })()}
     <div class="pair"><label>Investment budget each month<input name="invest_target" type="number" step="1" value="${esc(base.invest_target)}" placeholder="Malaysia + India"></label>
     <label>Of which to India<input name="india_share" type="number" step="1" value="${esc(indiaShare(base) || '')}" placeholder="Sent via Instarem"></label></div>
     <p class="xs muted invsplit"></p>
@@ -1624,7 +1605,7 @@ function planDialog() {
     const ins = rows.reduce((s, _, i) => s + (nm(i) && isInsurance(nm(i)) ? toDisp(fd[`l${i}`]) : 0), 0);
     const inv = Number(fd.invest_target || 0), ind = Math.min(Number(fd.india_share || 0), inv);
     dlg.querySelector('.invsplit').textContent = inv ? `Malaysia ${fmt(inv - ind, cur, { decimals: 0 })} · India ${fmt(ind, cur, { decimals: 0 })}` : '';
-    box.innerHTML = ledgerLines({ income: toDisp(fd.income), carry: convert(Number(fd.carry || 0), 'MYR', disp()), cats, invest: toDisp(inv), india: toDisp(ind), ins }).html;
+    box.innerHTML = ledgerLines({ income: toDisp(fd.income), cats, invest: toDisp(inv), india: toDisp(ind), ins }).html;
   };
   form.addEventListener('input', upd); upd();
 }
