@@ -384,7 +384,7 @@ function catTable(sum, opts = {}) {
 function investInsCard(sum) {
   const ins = sum.cats.filter(c => isInsurance(c.name) && (c.limit || c.spent));
   const insPlan = ins.reduce((a, c) => a + (c.limit || 0), 0), insAct = ins.reduce((a, c) => a + (c.spent || 0), 0);
-  const plan = sum.investTarget + insPlan, act = sum.investedMY + sum.sentIndia + insAct;
+  const plan = sum.investTarget + insPlan, act = sum.invested + insAct;
   const inv = investBlock(sum);
   if (!inv && !ins.length) return '';
   const side = k => sum.bySide?.[catKey('Insurance')]?.[k] || { v: 0, raw: 0 };
@@ -398,13 +398,15 @@ function investInsCard(sum) {
 // Investment card: one budget, Malaysia part and India part (sent via Instarem, then ₹ invested from ICICI).
 function investBlock(sum) {
   if (!sum.investTarget && !sum.investedMY && !sum.sentIndia && !sum.investedInr) return '';
-  const done = sum.investedMY + sum.sentIndia;
+  // India counts what was actually invested from ICICI (₹, shown in your display currency); Instarem transfers are how it got there.
+  const indiaDone = sum.invested - sum.investedMY;
+  const done = sum.investedMY + indiaDone;
   const part = (label, flag, v, target, c, color, extra = '') => `<div class="cat tap sub" data-act="cat-tx" data-c="${c}" role="button" tabindex="0"><div class="row sm"><span>${flag} ${label} <span class="muted">›</span></span><span class="muted">${F(v, { decimals: 0 })}${target ? ` of ${F(target, { decimals: 0 })}` : ''}</span></div>
     <div class="bar thin"><i style="width:${pct(v, target || v || 1)}%;background:${color}"></i></div>${extra}</div>`;
   return `<div class="cat invblock"><div class="row sm"><span class="b5">Investment</span><span class="muted">${F(done, { decimals: 0 })}${sum.investTarget ? ` of ${F(sum.investTarget, { decimals: 0 })}` : ''}</span></div>
     <div class="bar"><i style="width:${pct(done, sum.investTarget || done || 1)}%;background:var(--blue)"></i></div>
     ${part('Malaysia', '🇲🇾', sum.investedMY, sum.myTarget, 'Investments', 'var(--blue)')}
-    ${part('India · sent', '🇮🇳', sum.sentIndia, sum.indiaTarget, esc(INV_IN), '#E08A2E', sum.investedInr ? `<div class="xs muted">Invested from ICICI this month: ${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))}</div>` : '')}</div>`;
+    ${part('India', '🇮🇳', indiaDone, sum.indiaTarget, 'Investments', '#E08A2E', `<div class="xs muted">${sum.investedInr ? `${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))} invested from ICICI` : 'Nothing invested from ICICI yet'}${sum.sentIndia ? ` · ${F(sum.sentIndia, { decimals: 0 })} sent via Instarem` : ''}</div>`)}</div>`;
 }
 function ledgerLines({ income, cats, invest, india = 0, ins = 0 }) {
   const left = income - cats - invest - ins;
@@ -891,7 +893,7 @@ function investView() {
       </details>`).join('')}</div></section>` : `<p class="empty pad">Link your Google Sheet in Settings, or add EPF, ASB, stocks, mutual funds, PPF, fixed deposits or gold by hand.</p>`}
     ${Object.keys(fam).length ? `<section class="card"><h2>Family</h2><p class="xs muted">Kept in your sheet, not in the total above</p>
       ${Object.entries(fam).map(([o, list]) => `<div class="row"><span><b>${esc(o)}</b><br><small class="muted">${esc(list.map(i => i.notes || i.name).join(', '))}</small></span><span class="right"><b>${esc(shortAmt(list.reduce((s, i) => s + val(i), 0)))}</b></span></div>`).join('')}</section>` : ''}
-    <div class="card row sm"><span>Invested this month: Malaysia <b>${F(sum.investedMY, { decimals: 0 })}</b>${sum.myTarget ? ` of ${F(sum.myTarget, { decimals: 0 })}` : ''} · India sent <b>${F(sum.sentIndia, { decimals: 0 })}</b>${sum.indiaTarget ? ` of ${F(sum.indiaTarget, { decimals: 0 })}` : ''}${sum.investedInr ? ` (${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))} invested)` : ''}</span><a href="#budget" class="b">Plan</a></div>`;
+    <div class="card row sm"><span>Invested this month: Malaysia <b>${F(sum.investedMY, { decimals: 0 })}</b>${sum.myTarget ? ` of ${F(sum.myTarget, { decimals: 0 })}` : ''} · India <b>${F(sum.invested - sum.investedMY, { decimals: 0 })}</b>${sum.indiaTarget ? ` of ${F(sum.indiaTarget, { decimals: 0 })}` : ''}${sum.investedInr ? ` (${esc(fmt(sum.investedInr, 'INR', { decimals: 0 }))})` : ''}</span><a href="#budget" class="b">Plan</a></div>`;
 }
 function spark(vals) {
   const w = 340, h = 70, min = Math.min(...vals), max = Math.max(...vals), r = max - min || 1;
