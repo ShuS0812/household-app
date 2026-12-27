@@ -445,3 +445,4 @@ main.v-todos::before { content: ''; position: fixed; inset: 0; z-index: -1; back
 .v-todos .dots button { min-height: 0; height: 26px; padding: 0; border: 0; background: none; opacity: 1; }
 .dots i { width: 17px; height: 17px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #1C244740; } .dots .now i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .key { display: flex; flex-wrap: wrap; gap: 8px 20px; } .key span { display: flex; align-items: center; gap: 7px; } .key i { width: 15px; height: 15px; border-radius: 50%; }
+.invtbl td.num small { font-size: 11px; } .invtbl th.num { white-space: nowrap; }
