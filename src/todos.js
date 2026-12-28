@@ -8,7 +8,7 @@ import { goalPct, stepGoal, readGoal, monthDays, shiftMonth, wordYear, streak } 
 const TABS = [['today', 'Today'], ['goals', 'Goals'], ['calendar', 'Calendar'], ['year', 'Year'], ['shop', 'Shopping']];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MOODS = [['Great', 'M14 28q10 12 20 0'], ['Good', 'M15 30q9 7 18 0'], ['Okay', 'M16 32h16'], ['Low', 'M15 34q9 -6 18 0'], ['Rough', 'M14 36q10 -12 20 0']];
-const face = i => `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23" fill="var(--m${i + 1})"/><g stroke="${i === 0 || i === 4 ? '#fff' : '#1c2447'}" stroke-width="3" stroke-linecap="round" fill="none"><path d="M17 18v2M31 18v2"/><path d="${MOODS[i][1]}"/></g></svg>`;
+const face = i => `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23" fill="var(--m${i + 1})"/><g stroke="${i === 0 || i === 4 ? '#fff' : '#15201B'}" stroke-width="3" stroke-linecap="round" fill="none"><path d="M17 18v2M31 18v2"/><path d="${MOODS[i][1]}"/></g></svg>`;
 
 export function createTodos(c) {
   const { state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
@@ -263,7 +263,7 @@ export function createTodos(c) {
     const tab = TABS.some(t => t[0] === state.todoTab) ? state.todoTab : 'today';
     const pages = { today: todayPage, goals: goalsPage, calendar: calendarPage, year: yearPage, shop: shopPage };
     return `<header class="top"><h1>To-dos</h1></header>
-      <div class="ptabs">${TABS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''} data-act="todo-tab" data-t="${k}">${l}</button>`).join('')}</div>${pages[tab]()}`;
+      <div class="seg ptabs">${TABS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''} data-act="todo-tab" data-t="${k}">${l}</button>`).join('')}</div>${pages[tab]()}`;
   }
 
   const setDay = d => { flushJournal(); state.day = d >= today() ? null : d; render(); };
