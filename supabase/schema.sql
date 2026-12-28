@@ -210,6 +210,26 @@ begin
   end loop;
 end $$;
 
+-- Mood and journal, one row per person per day. Unlike the rest, each person can only read their own.
+create table if not exists day_notes (
+  id uuid primary key default gen_random_uuid(),
+  owner text not null default lower(auth.jwt() ->> 'email'),
+  day date not null,
+  mood smallint check (mood between 1 and 5),   -- 1 great … 5 rough
+  journal text,
+  created_at timestamptz default now(),
+  unique (owner, day)
+);
+alter table day_notes enable row level security;
+drop policy if exists own_days on day_notes;
+create policy own_days on day_notes for all to authenticated
+  using (is_member() and owner = lower(auth.jwt() ->> 'email'))
+  with check (is_member() and owner = lower(auth.jwt() ->> 'email'));
+grant select, insert, update, delete on day_notes to authenticated;
+do $$ begin
+  alter publication supabase_realtime add table day_notes;
+exception when duplicate_object then null; end $$;
+
 alter table members enable row level security;
 drop policy if exists members_read on members;
 create policy members_read on members for select to authenticated using (is_member());
