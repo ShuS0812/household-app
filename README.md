@@ -54,6 +54,12 @@ Supabase (database and sign-in) plus Cloudflare Pages (hosting). Both have free 
 Only the two emails in `members` can read or write anything (row-level security). The anon key is
 safe to ship in the app; the service-role key must never go in the app.
 
+### Apple Watch and Health
+
+`log_health` in `supabase/schema.sql` receives numbers from an iPhone Shortcut and fills in that person's linked habits
+(steps, exercise minutes, or walking + running distance). To-dos > Habits > *Connect Apple Watch and Health* has the phone steps.
+The day's total only goes up, and blank or zero readings (a locked phone) are ignored.
+
 ### Bank SMS from iPhone automatically
 
 1. Deploy the function: `supabase functions deploy sms --no-verify-jwt`.

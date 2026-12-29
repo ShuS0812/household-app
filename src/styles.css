@@ -407,6 +407,7 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .amts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px 36px; }
 .amts .chip { background: var(--track); border: 0; min-height: 36px; }
 .v-todos .card > .quiet { margin-top: 12px; }
+.healthsetup ol { padding-left: 20px; margin: 10px 0 0; display: grid; gap: 10px; }
 .v-todos details { margin-top: 12px; } .v-todos summary { cursor: pointer; color: var(--muted); } .v-todos details p { margin-top: 8px; } .v-todos code { word-break: break-all; font-size: 12px; }
 .moods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
 .moods button { flex-direction: column; border: 0; background: none; padding: 8px 0; font-size: 13px; }

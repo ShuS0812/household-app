@@ -12,7 +12,7 @@ const face = i => `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" c
 
 export function createTodos(c) {
   const { state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
-    kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, fmtNum, settings, saveSettings } = c;
+    kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, healthOf, healthReady, healthEndpoint, publicKey, fmtNum, settings, saveSettings } = c;
 
   const kind = k => state.data.tasks.filter(t => kindOf(t) === k);
   const goals = () => kind('goal'), plans = () => kind('plan');
@@ -84,19 +84,36 @@ export function createTodos(c) {
     const run = streak(d => met(h, d), today());
     const last7 = Array.from({ length: 7 }, (_, i) => addDays(day, i - 6));
     const quick = unit === 'steps' ? [1000, 5000] : unit === 'km' ? [1, 5] : unit === 'minutes' ? [10, 30] : [1];
-    const meta = [owner(h) ? pname(owner(h)) : '', simple ? '' : `<span class="${tot >= target ? 'green b' : ''}">${fmtNum(tot)}</span> of ${fmtNum(target)} ${esc(unit)}`, run ? `🔥 ${run} day${run > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    const meta = [owner(h) ? pname(owner(h)) : '', simple ? '' : `<span class="${tot >= target ? 'green b' : ''}">${fmtNum(tot)}</span> of ${fmtNum(target)} ${esc(unit)}`, state.data.task_log.some(r => r.task_id === h.id && r.source === 'health' && logDay(r) === day) ? 'from Apple Health' : '', run ? `🔥 ${run} day${run > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     return `<div class="trow habitrow">${tick(met(h, day), 'habit-tick', `data-id="${h.id}"`, `<span class="t">${esc(h.title)}</span>${meta ? `<small class="muted">${meta}</small>` : ''}<span class="week7" role="img" aria-label="Done ${last7.filter(d => met(h, d)).length} of the last 7 days">${last7.map(d => `<i class="${met(h, d) ? 'on' : ''}"></i>`).join('')}</span>`)}${pen('habit-edit', h.id, h.title)}
       ${simple ? '' : `<div class="amts">${quick.map(q => `<button class="chip" data-act="habit-add" data-id="${h.id}" data-n="${q}">+${fmtNum(q)}</button>`).join('')}<button class="chip" data-act="habit-log" data-id="${h.id}">Enter ${esc(unit)}</button></div>`}</div>`;
+  }
+  // Apple Health setup. A website can't read Apple Health, so a Shortcut on each person's iPhone sends the numbers.
+  function healthSetup() {
+    const wrap = body => `<details class="sm healthsetup" ${state.healthOpen ? 'open' : ''}><summary data-act="health-open">Connect Apple Watch and Health</summary>${body}</details>`;
+    if (!state.data.tasks.length) return wrap('<p>Add a habit first, such as walking 8,000 steps, then come back here.</p>');
+    if (!healthReady()) return wrap('<p>This needs a one-time database step first. Run <b>8-health.sql</b> in Supabase, then reopen the app.</p>');
+    const mine = habits().filter(h => healthOf(h) && owner(h) === state.me.name);
+    const copy = (label, text) => `<button class="chip" data-act="health-copy" data-t="${esc(text)}">Copy ${label}</button>`;
+    return wrap(`<p>${mine.length ? `Your linked habits: <b>${mine.map(h => esc(h.title)).join(', ')}</b>.` : 'First link a habit: tap its pen, then choose an Apple Health number under "Filled in by".'} Then make this Shortcut once on your iPhone. Copy each value from here as you go.</p>
+      <ol>
+        <li>Shortcuts app → <b>+</b>. Name it <b>Send Health</b>.</li>
+        <li>Add <b>Find Health Samples</b>. Type is <b>Steps</b>, Start Date is <b>today</b>. Add a filter: Source is <b>your Apple Watch</b> (or your iPhone if you have no Watch). Without it, steps can be counted twice. Turn Limit off.</li>
+        <li>Add <b>Calculate Statistics</b>: <b>Sum</b> of the Health Samples.</li>
+        <li>Add <b>Get Contents of URL</b> and paste the address. ${copy('address', healthEndpoint())}</li>
+        <li>Open its arrow. Method <b>POST</b>. Under Headers add <code>apikey</code> and paste the key. ${copy('key', publicKey())}</li>
+        <li>Request Body <b>JSON</b>, three Text fields:<br><code>token</code>: paste your token ${copy('token', state.me.sms_token || '')}<br><code>day</code>: Current Date, then tap it and set Date Format to <b>ISO 8601</b><br><code>steps</code>: the Statistics result</li>
+        <li>Add <b>Show Result</b> and press play. Allow Health and the website when asked. It should name your habit and today's number. Then delete Show Result.</li>
+        <li>Automation → <b>+</b> → <b>App</b> → an app you open all day, such as WhatsApp → <b>Is Opened</b> → <b>Run Immediately</b> → Send Health.</li>
+      </ol>
+      <p class="muted">Use an app rather than a time of day, because the iPhone hides Health data while it is locked. For exercise minutes or distance (km), repeat steps 2 and 3 with that type and add a field called <code>exercise</code> or <code>distance</code>. Keep your token private: anyone who has it could add numbers to your habits.</p>`);
   }
   function habitCard() {
     const list = habits(), day = viewDay();
     return `<section class="card"><div class="row"><h2>Habits</h2><span class="muted">${list.length ? `${list.filter(h => met(h, day)).length} of ${list.length}` : ''}</span></div>
       ${byAdder(list, habitRow) || '<p class="empty">Add something you want to do every day, like walking or reading.</p>'}
       <button class="quiet" data-act="habit-new">${icon('plus', 16)} Add a habit</button>
-      <details class="sm"><summary>Steps from your iPhone automatically</summary>
-        <p>A website can't read Apple Health directly, but an iPhone Shortcut can send today's steps here. In the Shortcuts app: Automation → Time of Day (e.g. 9 pm, Run Immediately) →
-        <i>Find Health Samples</i> (Type: Steps, Start Date: is today) → <i>Calculate Statistics</i> (Sum) → <i>URL</i>: <code>${esc(location.origin + location.pathname)}#habit?name=Walking&amp;set=</code> followed by the Statistics result → <i>Open URLs</i>.</p>
-        <p class="muted">Use your habit's exact name. "set" replaces today's number rather than adding to it. It opens in Safari, so sign in to the app in Safari once.</p></details></section>`;
+      ${healthSetup()}</section>`;
   }
   const setupNote = what => `<p class="muted">${what} needs a one-time database step before it can save. Run <b>7-planner.sql</b> in Supabase, then reopen the app.</p>`;
   function todayPage() {
@@ -282,6 +299,9 @@ export function createTodos(c) {
         // A logged amount (e.g. 9,200 steps) isn't thrown away by an accidental tap: ask for the number instead.
         if (tot > target) return c.habitLogDialog(h, d);
         return act(async () => { const rows = state.data.task_log.filter(r => r.task_id === id && logDay(r) === d).sort((a, b) => (b.at || '').localeCompare(a.at || '')); if (rows[0]) await store.remove('task_log', rows[0].id); }); },
+      // The browser opens and closes the section itself; this only remembers it for the next redraw.
+      'health-open': () => { state.healthOpen = !state.healthOpen; },
+      'health-copy': async () => { const was = el.textContent; try { await navigator.clipboard.writeText(el.dataset.t); el.textContent = 'Copied'; } catch { el.textContent = 'Could not copy'; } setTimeout(() => { el.textContent = was; }, 1500); },
       'habit-add': () => act(() => habitSet(find('tasks', id), Number(n), { add: true, day: viewDay() })),
       'habit-log': () => c.habitLogDialog(find('tasks', id), viewDay()),
       'goal-new': () => goalDialog(), 'goal-edit': () => goalDialog(find('tasks', id)),
