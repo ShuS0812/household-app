@@ -4,7 +4,7 @@ import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonth
 import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills, holdPairs, HOLD_CAT } from './import/categorize.js';
 import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay.js';
-import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
+import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
@@ -218,7 +218,7 @@ function icsForBills() {
     for (const d of dueDates(b, today(), end)) {
       const ymd = d.replace(/-/g, '');
       L.push('BEGIN:VEVENT', `UID:${b.id}-${ymd}@household`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${ymd}`, `DTEND;VALUE=DATE:${addDays(d, 1).replace(/-/g, '')}`,
-        `SUMMARY:${e(`Bill: ${b.name} ${fmt(b.amount, b.currency)}`)}`, `DESCRIPTION:${e('Fund the account and tap Account funded in the app.')}`,
+        `SUMMARY:${e(`Bill: ${b.name} ${fmt(b.amount, b.currency, { real: true })}`)}`, `DESCRIPTION:${e('Fund the account and tap Account funded in the app.')}`,
         'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${e(`Fund ${b.name}`)}`, `TRIGGER:-P${REMIND_DAYS}D`, 'END:VALARM', 'END:VEVENT');
     }
   }
@@ -237,9 +237,16 @@ function download(name, text, type) {
 const TABS = [['home', 'Home', 'home'], ['budget', 'Budget', 'pie'], ['bills', 'Bills', 'card'], ['invest', 'Invest', 'trend'], ['todos', 'To-dos', 'check']];
 const TAB_OF = { insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home' };
 
+// Show / hide every amount. Sits beside the MYR / INR switch, or in the header where there is no switch.
+const eyeBtn = (cls = '') => `<button type="button" class="eye ${cls}" data-act="eye" aria-pressed="${!amountsHidden()}" aria-label="${amountsHidden() ? 'Show amounts' : 'Hide amounts'}">${icon(amountsHidden() ? 'eyeoff' : 'eye', 18)}<span>${amountsHidden() ? 'Show' : 'Hide'}</span></button>`;
+function showAmounts(on) {
+  setAmountsHidden(!on);
+  document.documentElement.classList.toggle('masked', !on);
+  document.dispatchEvent(new Event('hh:amounts')); // open dialogs update themselves
+}
 function curToggle(cls = '') {
-  return `<div class="cur ${cls}" role="group" aria-label="Show amounts in">${['MYR', 'INR'].map(c =>
-    `<button data-act="cur" data-c="${c}" class="${disp() === c ? 'on' : ''}" aria-pressed="${disp() === c}">${c}</button>`).join('')}</div>`;
+  return `<div class="curwrap">${eyeBtn(cls)}<div class="cur ${cls}" role="group" aria-label="Show amounts in">${['MYR', 'INR'].map(c =>
+    `<button data-act="cur" data-c="${c}" class="${disp() === c ? 'on' : ''}" aria-pressed="${disp() === c}">${c}</button>`).join('')}</div></div>`;
 }
 const back = (to, label) => `<a class="back" href="#${to}">${icon('left', 16)}${esc(label)}</a>`;
 const bankTag = a => a ? `<span class="bank b-${esc((a.bank || '').toLowerCase())}">${esc(a.bank || a.name)}</span>` : '';
@@ -250,6 +257,7 @@ let held = false;
 function render() {
   if (typingNow()) { held = true; return; }
   held = false;
+  document.documentElement.classList.remove('cover');
   if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
   const views = { map: mapView, home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
   const v = views[state.view] ? state.view : 'home';
@@ -291,7 +299,7 @@ function homeView() {
   return `
     <header class="top">
       <div><div class="muted sm">${now.toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'short' })}</div><h1>${greet}, ${esc(state.me.name)}</h1></div>
-      <div class="row gap">${curToggle('sm')}<a href="#prefs" class="avatars" aria-label="Settings">${people().map(p => `<span style="background:${personColor(p)}">${esc(initial(p))}</span>`).join('')}</a></div>
+      <div class="row gap homebar">${curToggle('sm')}<a href="#prefs" class="avatars" aria-label="Settings">${people().map(p => `<span style="background:${personColor(p)}">${esc(initial(p))}</span>`).join('')}</a></div>
     </header>
     ${notif ? `<div class="banner">Get an alert when a bill needs funding. <button data-act="notify">Turn on</button></div>` : ''}
     ${action.length ? `<section class="alert">
@@ -327,7 +335,7 @@ function budgetView() {
   const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
   const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
   return `
-    <header class="top"><h1>Budget</h1><div class="row gap">${curToggle('sm')}<a class="b row" href="#map">Map</a><a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
+    <header class="top wrap"><h1>Budget</h1>${curToggle('sm')}<div class="row gap toplinks"><a class="b row" href="#map">Map</a><a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
     ${state.cycleOffset === 0 && unmappedCount() ? `<a class="card row sm maplink" href="#map"><span><b>${unmappedCount()} payee${unmappedCount() > 1 ? 's' : ''}</b> this month not mapped to your budget</span><span class="b">Map ${icon('right', 14)}</span></a>` : ''}
     <div class="cycle">
       <button data-act="cyc" data-d="-1" aria-label="Previous month">${icon('left', 18)}</button>
@@ -374,7 +382,7 @@ function catTable(sum, opts = {}) {
   const list = rows.map(c => ({ ...c, bpct: totB ? (c.limit || 0) / totB : 0, spct: totS ? (c.spent || 0) / totS : 0 }));
   const [key, dir] = (state.catSort || 'spent:desc').split(':');
   list.sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : (a[key] || 0) - (b[key] || 0)) * (dir === 'asc' ? 1 : -1));
-  const n = v => Math.round(v).toLocaleString('en-MY');
+  const n = v => mask(Math.round(v).toLocaleString('en-MY'));
   const pc = v => `${Math.round(v * 100)}%`;
   // Insurance is shown split into India and Malaysia payments underneath its row.
   const splitRows = c => {
@@ -396,7 +404,7 @@ function investInsCard(sum) {
   const insSide = k => ins.reduce((a, c) => { const x = sum.bySide?.[catKey(c.name)]?.[k] || { v: 0, raw: 0 }; return { v: a.v + x.v, raw: a.raw + x.raw }; }, { v: 0, raw: 0 });
   const insPlan = ins.reduce((a, c) => a + (c.limit || 0), 0);
   const invIN = sum.invested - sum.investedMY, insMY = insSide('Malaysia'), insIN = insSide('India');
-  const n = v => Math.round(v).toLocaleString('en-MY');
+  const n = v => mask(Math.round(v).toLocaleString('en-MY'));
   const inr = v => v ? `<br><small class="muted">${esc(fmt(v, 'INR', { decimals: 0 }))}</small>` : '';
   const cell = (v, target, extra = '') => { const cls = target && v > target ? 'red' : ''; return `<td class="num"><span class="${cls}">${n(v)}</span>${target ? `<small class="muted"> / ${n(target)}</small>` : ''}${extra}</td>`; };
   const tot = { my: sum.investedMY + insMY.v, in: invIN + insIN.v };
@@ -445,7 +453,7 @@ function txRow(t) {
   const a = acct(t.account_id);
   const src = { sms: ' · SMS', screenshot: ' · screenshot', [AP]: ' · Apple Pay' }[t.source] || '';
   return `<button class="line" data-act="tx-edit" data-id="${t.id}">
-    <span class="grow"><span class="b5">${esc(t.payee || (t.description || '').slice(0, 40) || t.category)}</span><br>
+    <span class="grow"><span class="b5">${esc(t.payee || maskText(t.description).slice(0, 40) || t.category)}</span><br>
     <small class="muted">${fmtShort(t.date)} · ${esc(t.category)}${a ? ` · ${esc(a.bank || a.name)}` : ''}${src}${t.by_name ? ` · ${esc(t.by_name)}` : ''}</small></span>
     <span class="amt ${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.currency)}</span></button>`;
 }
@@ -482,12 +490,12 @@ function insightsView() {
   const pace = elapsed > 3 && state.cycleOffset === 0 ? (months[5].total / Math.max(1, elapsed)) * days : null;
   const short = v => F(v, { decimals: 0 }).replace(/(RM |₹)/, '');
   return `
-    ${back('budget', 'Budget')}
+    <div class="row">${back('budget', 'Budget')}${eyeBtn()}</div>
     <div class="sm muted">Insights · ${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}${state.cycleOffset === 0 ? ' so far' : ''}</div>
     <h1 class="h1b">${big ? `${esc(big.k)} is ${big.ch >= 0 ? 'up' : 'down'} ${Math.abs(Math.round(big.ch * 100))}% on this point last month` : 'Where the money went'}</h1>
     <section class="card">
       <h2 class="sm muted">Spending each month, excluding transfers and investments</h2>
-      <div class="cols">${months.map((m, i) => `<div class="colw"><span class="xs">${m.total >= 1000 ? (m.total / 1000).toFixed(1) + 'k' : short(m.total)}</span><i style="height:${Math.max(2, (m.total / max) * 90)}px" class="${i === 5 ? 'now' : ''}"></i><span class="xs muted">${m.label}</span></div>`).join('')}</div>
+      <div class="cols">${months.map((m, i) => `<div class="colw"><span class="xs">${m.total >= 1000 ? mask((m.total / 1000).toFixed(1) + 'k') : short(m.total)}</span><i style="height:${Math.max(2, (m.total / max) * 90)}px" class="${i === 5 ? 'now' : ''}"></i><span class="xs muted">${m.label}</span></div>`).join('')}</div>
       ${pace ? `<p class="sm muted">At this pace this month ends near ${F(pace, { decimals: 0 })}, against a ${F(avg, { decimals: 0 })} monthly average.</p>` : ''}
     </section>
     <section class="card">
@@ -546,7 +554,7 @@ const chip = (now, then, goodUp) => {
   const good = goodUp ? d >= 0 : d <= 0;
   return `<span class="delta ${good ? 'green' : 'red'}">${d > 0 ? '+' : ''}${Math.round(d * 100)}%</span>`;
 };
-const K = v => { const a = Math.abs(v); const s = disp() === 'INR' ? (a >= 1e5 ? `${(a / 1e5).toFixed(1)}L` : a >= 1e3 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0)) : (a >= 1e3 ? `${(a / 1e3).toFixed(1)}k` : a.toFixed(0)); return (v < 0 ? '-' : '') + s; };
+const K = v => { const a = Math.abs(v); const s = disp() === 'INR' ? (a >= 1e5 ? `${(a / 1e5).toFixed(1)}L` : a >= 1e3 ? `${(a / 1e3).toFixed(0)}k` : a.toFixed(0)) : (a >= 1e3 ? `${(a / 1e3).toFixed(1)}k` : a.toFixed(0)); return mask((v < 0 ? '-' : '') + s); };
 
 function kpiRows(now, then, thenLabel) {
   const row = (label, a, b, goodUp, cls = '') => `<div class="kpi ${cls}"><span>${label}</span><b>${F(a, { decimals: 0 })}</b><span class="xs muted">${F(b, { decimals: 0 })}</span>${chip(a, b, goodUp)}</div>`;
@@ -656,7 +664,7 @@ function momBody() {
         <tr><th>Saving rate</th>${cols.map(c => `<td class="${c.cur ? 'cur' : ''}">${c.rate === null ? '–' : Math.round(c.rate * 100) + '%'}</td>`).join('')}</tr>
         <tr class="sec"><th colspan="${cols.length + 1}">Investments</th></tr>
         <tr><th>Portfolio</th>${cols.map(c => `<td class="${c.cur ? 'cur' : ''}">${K(c.pv)}</td>`).join('')}</tr>
-        <tr><th>Change</th>${cols.map(c => `<td class="${c.cur ? 'cur ' : ''}${c.pv - c.pv0 >= 0 ? 'green' : 'red'}">${c.pv0 ? (c.pv - c.pv0 >= 0 ? '+' : '') + K(c.pv - c.pv0) : '–'}</td>`).join('')}</tr>
+        <tr><th>Change</th>${cols.map(c => `<td class="${c.cur ? 'cur ' : ''}${c.pv - c.pv0 >= 0 ? 'green' : 'red'}">${c.pv0 ? (c.pv - c.pv0 >= 0 && !amountsHidden() ? '+' : '') + K(c.pv - c.pv0) : '–'}</td>`).join('')}</tr>
         <tr class="sec"><th colspan="${cols.length + 1}">Categories</th></tr>
         ${cats.map(k => `<tr><th>${esc(k)}</th>${cols.map((c, i) => cell(c.byCat[k] || 0, i ? cols[i - 1].byCat[k] || 0 : undefined, false, c.cur)).join('')}</tr>`).join('')}
       </tbody></table></div>`;
@@ -814,12 +822,12 @@ function suggestionDialog(sg, total) {
   const freq = sg.frequency === 'half-yearly' ? 'every 6 months' : sg.frequency === 'quarterly' ? 'every 3 months' : sg.frequency;
   const next = () => { const rest = pendingSuggestions().filter(x => x.id !== sg.id); if (rest.length) suggestionDialog(rest[0], rest.length); };
   const mark = status => store.update('suggestions', sg.id, { status });
-  openDialog(`<h2>Found in your email</h2>
+  openDialog(() => `<h2>Found in your email</h2>
     ${total > 1 ? `<p class="xs muted">1 of ${total}</p>` : ''}
     <div class="card"><b>${esc(sg.name)}</b><br>
       <span class="big">${sg.amount ? esc(fmt(sg.amount, sg.currency)) : 'Amount not in the email'}</span><br>
       <small class="muted">Due ${esc(fmtDate(sg.due_date))}${sg.due_date < today() ? ' (already passed)' : ''} · ${esc(freq)}${sg.category ? ` · ${esc(sg.category)}` : ''}</small></div>
-    ${sg.subject ? `<p class="sm muted">${esc(sg.source || '')}: “${esc(sg.subject)}”${sg.link ? ` <a href="${esc(sg.link)}" target="_blank" rel="noopener">Open email</a>` : ''}</p>` : ''}
+    ${sg.subject ? `<p class="sm muted">${esc(sg.source || '')}: “${esc(maskText(sg.subject))}”${sg.link ? ` <a href="${esc(sg.link)}" target="_blank" rel="noopener">Open email</a>` : ''}</p>` : ''}
     ${match ? `<p class="sm">This may be your bill <b>${esc(match.name)}</b> (${esc(fmt(match.amount, match.currency))}). Ignore it if it's the same one.</p>` : ''}
     <div class="actions wrap"><button class="primary" value="add">Add to Bills</button><button value="edit">Edit first</button><button value="ignore">Ignore</button><button value="cancel" formnovalidate>Later</button></div>`,
   async btn => {
@@ -833,6 +841,7 @@ function suggestionDialog(sg, total) {
 
 // Indian-style short amounts for chart labels: ₹1.81 Cr, ₹45.5 L; RM 12.3k.
 function shortAmt(v, cur = disp()) {
+  if (amountsHidden()) return fmt(v, cur);
   const a = Math.abs(v), sgn = v < 0 ? '-' : '';
   if (cur === 'INR') return a >= 1e7 ? `${sgn}₹${(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${sgn}₹${(a / 1e5).toFixed(1)} L` : `${sgn}₹${Math.round(a).toLocaleString('en-IN')}`;
   return a >= 1e6 ? `${sgn}RM ${(a / 1e6).toFixed(2)}M` : a >= 1e3 ? `${sgn}RM ${(a / 1e3).toFixed(1)}k` : `${sgn}RM ${Math.round(a)}`;
@@ -939,6 +948,10 @@ const habits = () => state.data.tasks.filter(t => kindOf(t) === 'habit');
 const shopLists = () => state.data.tasks.filter(t => kindOf(t) === 'shop');
 const logDay = r => r.day || (r.at || '').slice(0, 10);
 const habitTotal = (h, day) => state.data.task_log.filter(r => r.task_id === h.id && logDay(r) === day).reduce((s, r) => s + Number(r.amount ?? 1), 0);
+// Which Apple Health number fills a habit in: steps, exercise, distance, or '' for by hand. Same rule as log_health in schema.sql.
+const healthOf = h => h.health ?? (h.unit === 'steps' ? 'steps' : '');
+// The health column arrives with setup/8-health.sql. Until that has run, saving it would fail.
+const healthReady = () => store.kind === 'local' || state.data.tasks.some(t => 'health' in t);
 const fmtNum = n => Number(n || 0).toLocaleString('en-MY', { maximumFractionDigits: 1 });
 
 // ---------- Accounts ----------
@@ -971,7 +984,7 @@ function addView() {
   const waiting = state.data.inbox.filter(i => !i.processed && !readApplePay(i.text)).length;
   const recent = state.data.transactions.filter(t => t.source === 'sms' || t.source === 'screenshot' || t.source === AP).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.date.localeCompare(a.date)).slice(0, 4);
   const shared = store.kind === 'supabase';
-  return `<header class="top"><h1>Add</h1><a href="#home" class="iconbtn" aria-label="Close">${icon('x', 22)}</a></header>
+  return `<header class="top"><h1>Add</h1><div class="row gap">${eyeBtn()}<a href="#home" class="iconbtn" aria-label="Close">${icon('x', 22)}</a></div></header>
     ${state.importResult ? importResultView() : ''}
     <section class="darkcard">
       <div class="row gap">${icon('sms', 26, '#7FE0B4')}<span><b>Bank SMS</b><br><small class="dim">${shared ? `Arrive automatically once set up on each iPhone${waiting ? ` · ${waiting} waiting` : ''}` : 'Paste messages here. Automatic capture comes with the shared version.'}</small></span></div>
@@ -1002,7 +1015,7 @@ function applePayCard() {
   return `<section class="card applepay">
       <h2>Apple Pay</h2>
       <p class="sm muted">${last ? `Last purchase received ${fmtShort(todayISO(new Date(last.created_at)))}${last.by_name ? ` from ${esc(last.by_name)}` : ''}.` : 'Tap to pay in a shop and it appears here, once set up on each iPhone.'}</p>
-      ${stuck.map(i => { const p = readApplePay(i.text); return `<div class="row sm stuck"><span class="grow"><b>${esc(p.merchant || 'Apple Pay')}</b> · ${esc(p.amount || 'no amount sent')}<br><small class="muted">${fmtShort(todayISO(new Date(i.created_at)))} · not counted yet, needs an amount in RM or ₹</small></span>
+      ${stuck.map(i => { const p = readApplePay(i.text); return `<div class="row sm stuck"><span class="grow"><b>${esc(p.merchant || 'Apple Pay')}</b> · <span class="amt">${esc(p.amount ? mask(p.amount) : 'no amount sent')}</span><br><small class="muted">${fmtShort(todayISO(new Date(i.created_at)))} · not counted yet, needs an amount in RM or ₹</small></span>
         <button class="chip" data-act="ap-add" data-id="${i.id}">Add</button><button class="chip" data-act="ap-drop" data-id="${i.id}">Dismiss</button></div>`; }).join('')}
       <details data-open="applePay" ${state.open?.applePay ? 'open' : ''}><summary>Set up on this iPhone</summary>
         ${code && key ? `<ol class="sm">
@@ -1026,6 +1039,8 @@ function applePayCard() {
 // Phone (installed app or touch screen): screenshots. Computer browser: bank statements.
 const onPhone = () => !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(pointer: coarse) and (max-width: 900px)').matches);
 const appLink = () => location.origin + location.pathname;
+const healthEndpoint = () => `${import.meta.env?.VITE_SUPABASE_URL || 'https://YOUR-PROJECT.supabase.co'}/rest/v1/rpc/log_health`;
+const publicKey = () => import.meta.env?.VITE_SUPABASE_ANON_KEY || '';
 function smsEndpoint() { const u = import.meta.env?.VITE_SUPABASE_URL; return u ? `${u}/functions/v1/sms` : 'https://YOUR-PROJECT.supabase.co/functions/v1/sms'; }
 
 function importResultView() {
@@ -1047,7 +1062,7 @@ function reviewView() {
   const r = state.review;
   if (!r) return `${back('add', 'Add')}<p class="empty">Nothing to review.</p>`;
   const cats = catNames();
-  return `${back('add', 'Add')}
+  return `<div class="row">${back('add', 'Add')}${eyeBtn()}</div>
     <h1 class="h1b">${!r.items.length && r.existing?.length ? 'Already in the app' : `Found ${r.items.length} item${r.items.length === 1 ? '' : 's'} ${r.source === 'screenshot' ? ([].concat(r.preview || []).length > 1 ? `in your ${[].concat(r.preview).length} screenshots` : 'in your screenshot') : 'in those messages'}`}</h1>
     ${r.preview ? `<div class="row gap top-al"><div class="thumbs">${[].concat(r.preview).map((u, i) => `<img class="thumb" src="${u}" alt="Your screenshot ${i + 1}">`).join('')}</div><div class="sm muted">Read on this device. The picture isn't uploaded or kept.${r.items.some(i => i.asBill) ? '<br>Items that look like monthly bills are set to go to Bills.' : ''}</div></div>` : ''}
     <form data-form="review">
@@ -1055,7 +1070,7 @@ function reviewView() {
       ${r.items.map((t, i) => `<div class="rv">
         <label class="ck"><input type="checkbox" name="k${i}" ${t.skip ? '' : 'checked'} aria-label="Include"></label>
         <div class="grow"><input class="inl b" name="p${i}" value="${esc(t.payee)}" aria-label="Name"><input class="inl xs muted" type="date" name="d${i}" value="${esc(t.date)}" aria-label="Date"></div>
-        <div class="right"><span class="row gap"><button type="button" class="dc ${t.amount > 0 ? 'cr' : 'db'}" data-act="rvflip" data-i="${i}" title="Tap to switch money in / out">${t.amount > 0 ? 'In' : 'Out'}</button><span class="xs muted">${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
+        <div class="right"><span class="row gap"><button type="button" class="dc ${t.amount > 0 ? 'cr' : 'db'}" data-act="rvflip" data-i="${i}" title="Tap to switch money in / out">${t.amount > 0 ? 'In' : 'Out'}</button><span class="xs muted">${t.currency === 'INR' ? '₹' : 'RM'}</span><input class="inl amt-in secret" name="a${i}" value="${Math.abs(t.amount).toFixed(2)}" inputmode="decimal" aria-label="Amount"></span>
         <select name="c${i}" class="inl xs" aria-label="Category"><option value="__bill" ${t.asBill ? 'selected' : ''}>Bill, monthly</option>${cats.map(c => `<option ${!t.asBill && c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New budget item…</option></select></div>
       </div>`).join('') || (r.existing?.length ? '<p class="empty pad">Nothing new: everything here is already in the app.</p>' : '<p class="empty pad">No amounts found. Try a clearer screenshot, or type it in.</p>')}
       </div>
@@ -1146,12 +1161,12 @@ function mapView() {
     return `<div class="maprow-wrap" data-q="${esc(`${x.payee} ${x.cat} ${x.credit ? 'credit' : 'debit'} ${Math.round(x.raw)} ${Math.round(x.total)}`.toLowerCase())}">
     <div class="rv maprow"><button class="grow plain" data-act="map-open" data-k="${esc(x.key)}" aria-expanded="${!!isOpen}"><b>${esc(x.payee)}</b> ${tag(x.credit, x.moved)}<br><small class="muted">${x.list.length} item${x.list.length > 1 ? 's' : ''} · ${esc(fmtShort(x.list[0].date))}${x.mixed ? ' · mixed' : ''} · ${isOpen ? 'hide' : 'tap to see each'}</small></button>
     <div class="right"><b class="${x.credit ? 'green' : ''}">${x.credit ? '+' : ''}${esc(fmt(x.raw, x.cur, { decimals: 0 }))}</b><select class="inl xs ${x.mapped ? '' : 'unmapped'}" data-map="${i}" aria-label="Budget item for all ${esc(x.payee)}">${opts(x.cat, !x.mapped)}</select></div></div>
-    ${isOpen ? `<div class="mapitems">${x.list.map(t => `<div class="row sm"><span class="grow">${esc(fmtShort(t.date))} · <span class="${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount), t.currency))}</span>${t.description && t.description !== x.payee ? `<br><small class="muted">${esc(t.description.slice(0, 80))}</small>` : ''}</span>
+    ${isOpen ? `<div class="mapitems">${x.list.map(t => `<div class="row sm"><span class="grow">${esc(fmtShort(t.date))} · <span class="${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount), t.currency))}</span>${t.description && t.description !== x.payee ? `<br><small class="muted">${esc(maskText(t.description).slice(0, 80))}</small>` : ''}</span>
       <select class="inl xs" data-maptx="${t.id}" aria-label="Budget item for this one">${opts(t.category || 'Other', false)}</select></div>`).join('')}<p class="xs muted">Changing one here only moves that payment. The dropdown above moves them all and is remembered.</p></div>` : ''}</div>`;
   };
   state.mapList = groups;
   return `${back('budget', 'Budget')}
-    <header class="top"><h1>${state.mapCat ? esc(state.mapCat) : "Where's the money going?"}</h1></header>
+    <header class="top"><h1>${state.mapCat ? esc(state.mapCat) : "Where's the money going?"}</h1>${eyeBtn()}</header>
     ${state.mapCat ? `<div class="card sm row gap"><span class="grow">Every payment filed under <b>${esc(state.mapCat)}</b> in ${esc(label)}. Change any payment's item below and it moves out of this list.</span><button class="sm" data-act="cat-clear">Show all</button></div>` : ''}
     <div class="seg">${[['cycle', 'Budget month'], ['week', 'Last 7 days'], ['yesterday', 'Yesterday']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-act="map-scope" data-s="${k}">${l}</button>`).join('')}</div>
     ${holdCard}${dupeCard}
@@ -1280,10 +1295,27 @@ function catPicker(sel) {
   dlg.showModal();
   if (!matchMedia('(pointer: coarse)').matches) q.focus(); // don't pop the phone keyboard straight away
 }
+const AMOUNT_FIELDS = 'input[name="amount"], input[name="value"], input[name="balance"], input[name="income"], input[name="invest_target"], input[name="india_share"], input[aria-label="Limit"]';
+// html can be a function when the dialog shows amounts as text: it is drawn again on Show / Hide.
 function openDialog(html, onSubmit) {
-  const dlg = document.createElement('dialog');
-  dlg.innerHTML = `<form method="dialog" class="dlg">${html}</form>`;
+  const dlg = document.createElement('dialog'), live = typeof html === 'function';
+  dlg.innerHTML = `<form method="dialog" class="dlg">${live ? html() : html}</form>`;
   document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  // Amounts already saved are dotted out until Show, or until you tap into the field. What you type fresh stays readable.
+  const saved = [...form.querySelectorAll(AMOUNT_FIELDS)].filter(i => i.value !== '');
+  saved.forEach(i => i.classList.add('secret'));
+  const texts = [...form.querySelectorAll('[data-mask]')]; // amounts quoted as text in a dialog that isn't redrawn
+  if (live || saved.length || texts.length) {
+    const eye = document.createElement('div');
+    eye.className = 'dlgeye'; dlg.prepend(eye);
+    const draw = () => { eye.innerHTML = eyeBtn(); texts.forEach(x => { x.textContent = mask(x.dataset.mask); }); };
+    const sync = () => { draw(); if (live) form.innerHTML = html(); else form.dispatchEvent(new Event('input')); };
+    draw();
+    eye.addEventListener('click', e => { if (e.target.closest('button')) { showAmounts(amountsHidden()); render(); } });
+    document.addEventListener('hh:amounts', sync);
+    dlg.addEventListener('close', () => document.removeEventListener('hh:amounts', sync));
+  }
   dlg.addEventListener('close', () => dlg.remove());
   dlg.querySelector('form').addEventListener('submit', async e => {
     const btn = e.submitter?.value;
@@ -1321,7 +1353,7 @@ function billDialog(b = {}, onSaved) {
     <label>Notes<textarea name="notes">${esc(b.notes)}</textarea></label>
     ${b.id ? `<label class="inline"><input type="checkbox" name="active" ${b.active !== false ? 'checked' : ''}> Active</label>
     ${state.data.bills.length > 1 ? `<fieldset class="stepsf"><legend>Merge another bill into this one</legend>
-      <select name="merge" aria-label="Bill to merge"><option value="">Don't merge</option>${state.data.bills.filter(x => x.id !== b.id).sort((x, y) => x.name.localeCompare(y.name)).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(fmt(x.amount, x.currency))}</option>`).join('')}</select>
+      <select name="merge" aria-label="Bill to merge"><option value="">Don't merge</option>${state.data.bills.filter(x => x.id !== b.id).sort((x, y) => x.name.localeCompare(y.name)).map(x => `<option value="${x.id}">${esc(x.name)}${amountsHidden() ? '' : ` · ${esc(fmt(x.amount, x.currency))}`}</option>`).join('')}</select>
       <label class="inline"><input type="radio" name="mode" value="add" checked> Add its amount to this one (e.g. instalment + interest)</label>
       <label class="inline"><input type="radio" name="mode" value="keep"> Keep this amount (it was a duplicate)</label>
       <small class="muted">Its past payments are grouped under this name, and future statements use it too.</small></fieldset>` : ''}` : ''}${btns(!!b.id)}`,
@@ -1358,16 +1390,24 @@ function taskDialog(t = {}) {
   });
 }
 
+const HEALTH = [['', 'By hand'], ['steps', 'Steps'], ['exercise', 'Exercise minutes'], ['distance', 'Walking + running distance (km)']];
+const HEALTH_UNIT = { steps: 'steps', exercise: 'minutes', distance: 'km' };
 const UNITS = ['steps', 'km', 'minutes', 'times', 'glasses', 'pages'];
 function habitDialog(h = {}) {
   openDialog(`<h2>${h.id ? 'Edit habit' : 'New habit'}</h2>
     <label>What<input name="title" value="${esc(h.title)}" required placeholder="e.g. Walking"></label>
     <div class="pair"><label>Daily goal<input name="target" type="number" step="any" min="0" value="${esc(h.target ?? '')}" required placeholder="8000"></label>
     <label>Measured in<select name="unit">${UNITS.map(u => `<option ${(h.unit || 'steps') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
-    <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>${btns(!!h.id)}`,
+    <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+    ${healthReady() ? `<label>Filled in by<select name="health">${HEALTH.map(([k, l]) => `<option value="${k}" ${(h.id ? healthOf(h) : '') === k ? 'selected' : ''}>${k ? `Apple Health: ${l}` : l}</option>`).join('')}</select></label>` : ''}${btns(!!h.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', h.id);
     const row = { title: fd.title.trim(), target: Number(fd.target), unit: fd.unit, assignee: fd.assignee };
+    if (fd.health !== undefined) row.health = fd.health;
+    // Apple Health numbers come from one person's phone, in a fixed unit.
+    // Picking a different unit on a linked habit means it's no longer that number.
+    if (h.id && fd.health && fd.health === healthOf(h) && fd.unit !== h.unit) fd.health = row.health = '';
+    if (fd.health) { row.unit = HEALTH_UNIT[fd.health]; if (row.assignee === 'Anyone') row.assignee = state.me.name; }
     return h.id ? store.update('tasks', h.id, row) : store.insert('tasks', { ...row, kind: 'habit', repeat: 'daily', done: false, created_by_name: state.me.name });
   });
 }
@@ -1414,7 +1454,8 @@ function txDialog(t = {}, onSaved) {
     <label>Date<input name="date" type="date" value="${esc(t.date || today())}" required></label></div>
     ${acctSel(t.account_id)}
     ${t.id && t.payee ? `<label class="inline"><input type="checkbox" name="rule"> Always file ${esc(t.payee)} under this category</label>` : ''}
-    ${t.description ? `<p class="xs muted">${esc(t.description)}</p>` : ''}${btns(!!t.id)}`,
+    ${t.sent ? `<p class="sm muted">Apple Pay sent: <b data-mask="${esc(t.sent)}"></b></p>` : ''}
+    ${t.description ? `<p class="xs muted">${esc(maskText(t.description))}</p>` : ''}${btns(!!t.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('transactions', t.id);
     const kind = kindFor(fd.category, fd.dir === 'in');
@@ -1547,7 +1588,7 @@ function smsDialog() {
 function applePayAdd(m) {
   const p = readApplePay(m.text);
   txDialog({ payee: p.merchant, date: todayISO(new Date(m.created_at)), currency: 'MYR', category: 'Other', source: AP, by_name: m.by_name, account_id: cardAccount(p.card),
-    description: `Apple Pay sent: ${p.amount || 'no amount'}` }, () => store.update('inbox', m.id, { processed: true }));
+    sent: p.amount }, () => store.update('inbox', m.id, { processed: true }));
 }
 const ownOpts = () => ({ ownNames: settings().ownNames || [] });
 const applyRules = t => {
@@ -1766,7 +1807,7 @@ async function readScreenshot(input) {
 
 // ---------- To-dos tab ----------
 const todos = createTodos({ state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
-  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, fmtNum, settings, saveSettings });
+  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, healthOf, healthReady, healthEndpoint, publicKey, fmtNum, settings, saveSettings });
 app.addEventListener('input', e => { if (e.target.id === 'journal') todos.typed(e.target); });
 app.addEventListener('focusout', e => {
   if (!e.target.hasAttribute?.('data-keep')) return;
@@ -1792,6 +1833,7 @@ app.addEventListener('click', e => {
   const H = {
     dismiss: () => { state.error = null; render(); },
     rvflip: () => { const t = state.review?.items[+el.dataset.i]; if (t) { t.amount = -t.amount; if (t.amount > 0) t.asBill = false; render(); } },
+    eye: () => { showAmounts(amountsHidden()); render(); },
     cur: () => { saveSettings({ display: el.dataset.c }); render(); },
     funded: () => ev('funded'), paid: () => ev('paid'),
     'undo-event': () => act(() => store.remove('bill_events', id)),
@@ -1984,7 +2026,16 @@ window.addEventListener('vite:preloadError', e => {
   try { if (sessionStorage.getItem('hh:reloaded') === String(Math.floor(Date.now() / 60000))) return; sessionStorage.setItem('hh:reloaded', String(Math.floor(Date.now() / 60000))); } catch {}
   e.preventDefault(); location.reload();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) todos.flushJournal(); else refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { todos.flushJournal(); hideOnLeave(); } else refresh(); });
+// Leaving the app hides amounts again, so it never reopens with them showing.
+function hideOnLeave() {
+  if (amountsHidden()) return;
+  showAmounts(false);
+  // Add and Review may have a file picker open or edits in progress: cover their amounts without redrawing the page.
+  if (state.view === 'add' || state.view === 'review') document.documentElement.classList.add('cover');
+  else render();
+}
+document.documentElement.classList.add('masked');
 setInterval(notifyDueBills, 60 * 60 * 1000);
 
 async function subscribePush() {

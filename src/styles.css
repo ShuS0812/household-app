@@ -407,6 +407,7 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .amts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px 36px; }
 .amts .chip { background: var(--track); border: 0; min-height: 36px; }
 .v-todos .card > .quiet { margin-top: 12px; }
+.healthsetup ol { padding-left: 20px; margin: 10px 0 0; display: grid; gap: 10px; }
 .v-todos details { margin-top: 12px; } .v-todos summary { cursor: pointer; color: var(--muted); } .v-todos details p { margin-top: 8px; } .v-todos code { word-break: break-all; font-size: 12px; }
 .moods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
 .moods button { flex-direction: column; border: 0; background: none; padding: 8px 0; font-size: 13px; }
@@ -436,3 +437,19 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .applepay ol { padding-left: 18px; margin: 8px 0; display: grid; gap: 10px; } .applepay ul { padding-left: 16px; margin: 6px 0 0; display: grid; gap: 8px; }
 .applepay .copyrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .applepay .copyrow code { flex: 1; min-width: 0; word-break: break-all; font-size: 12px; }
 .applepay .stuck { gap: 8px; margin-top: 8px; }
+
+/* hidden amounts */
+.curwrap { display: flex; align-items: center; gap: 6px; }
+button.eye { min-height: 34px; padding: 0 10px; border-radius: 99px; gap: 5px; font-size: 12px; font-weight: 700; flex: none; }
+button.eye.sm { min-height: 32px; padding: 0 9px; }
+button.eye.dark { background: transparent; border-color: rgba(255,255,255,.25); color: #fff; }
+.dlgeye { display: flex; justify-content: flex-end; padding: 12px 16px 0; margin-bottom: -46px; position: relative; z-index: 1; pointer-events: none; }
+.dlgeye button { pointer-events: auto; }
+.masked input.secret:not(:focus) { -webkit-text-security: disc; }
+.cover .v-add .amt, .cover .v-add .sugg { -webkit-text-security: disc; }
+.homebar .eye span, .darkhead .eye span { display: none; }
+.top.wrap { flex-wrap: wrap; }
+.toplinks { width: 100%; justify-content: flex-start; gap: 20px; }
+.darkhead > .row:first-child { flex-wrap: wrap; }
+.darkhead > .row .gap { gap: 6px; }
+.darkhead button.ghost { padding: 0 9px; }

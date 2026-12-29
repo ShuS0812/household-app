@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseStatementLines, parseStatementRows } from '../src/import/banks.js';
 import { classify, detectBills, payeeName } from '../src/import/categorize.js';
 import { itemsFromText, dateIn } from '../src/ocr.js';
-import { convert, fmt } from '../src/money.js';
+import { convert, fmt , setAmountsHidden } from '../src/money.js';
 
 // Made-up statement lines in the shape the PDF reader produces.
 test('Maybank PDF rows: trailing sign, balance, continuation lines', () => {
@@ -67,6 +67,7 @@ test('screenshot text: receipt gives one item at the total, INR detected', () =>
 });
 
 test('MYR and INR conversion and formatting', () => {
+  setAmountsHidden(false);
   assert.equal(convert(100, 'MYR', 'MYR'), 100);
   assert.ok(convert(100, 'MYR', 'INR') > 1000);
   assert.equal(fmt(150000, 'INR'), '₹1,50,000');
