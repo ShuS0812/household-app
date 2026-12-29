@@ -14,6 +14,7 @@ A private web app for two people, installed on each iPhone with **Add to Home Sc
 - **Invest**: EPF, ASB, stocks, mutual funds, PPF, gold and more, by owner, with a trend line.
   Money sent to Moomoo, Public Gold, PPF and SIPs is counted automatically.
 - **To-dos**: five pages. *Today*: shared to-dos (who, due date, repeating), habits, mood and a journal, with arrows to look back at earlier days. *Goals*: progress from a starting point to a target. *Calendar*: shared plans plus dated to-dos. *Year*: a mood dot per day, plus what got done (today, week, streak, last 8 weeks by person). *Shopping*: lists. Mood and journal are readable only by the person who wrote them.
+- **Hidden amounts**: every amount shows as dots until you tap **Show** (top of each money screen). Leaving the app hides them again.
 - **Compare** (from Budget): this month to date vs the same day last month with budget vs actual; year to date in budget months; a month-by-month table of income, spending vs budget, bills, investing, left over, portfolio and categories.
 - **Accounts**: Maybank, CIMB and ICICI balances. Every screen switches between **MYR and INR**
   (daily rate from the European Central Bank via frankfurter.dev, or your own rate). Amounts in the
