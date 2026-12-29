@@ -3,6 +3,7 @@ import { createStore } from './store.js';
 import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonths, dueDates, addDays, REMIND_DAYS } from './logic.js';
 import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
 import { classify, txKey, detectBills, holdPairs, HOLD_CAT } from './import/categorize.js';
+import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay.js';
 import { convert, fmt, show, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
@@ -442,7 +443,7 @@ function ledgerCard(sum) {
 
 function txRow(t) {
   const a = acct(t.account_id);
-  const src = { sms: ' · SMS', screenshot: ' · screenshot' }[t.source] || '';
+  const src = { sms: ' · SMS', screenshot: ' · screenshot', [AP]: ' · Apple Pay' }[t.source] || '';
   return `<button class="line" data-act="tx-edit" data-id="${t.id}">
     <span class="grow"><span class="b5">${esc(t.payee || (t.description || '').slice(0, 40) || t.category)}</span><br>
     <small class="muted">${fmtShort(t.date)} · ${esc(t.category)}${a ? ` · ${esc(a.bank || a.name)}` : ''}${src}${t.by_name ? ` · ${esc(t.by_name)}` : ''}</small></span>
@@ -967,8 +968,8 @@ function accountsView() {
 
 // ---------- Add ----------
 function addView() {
-  const waiting = state.data.inbox.filter(i => !i.processed).length;
-  const recent = state.data.transactions.filter(t => t.source === 'sms' || t.source === 'screenshot').sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.date.localeCompare(a.date)).slice(0, 4);
+  const waiting = state.data.inbox.filter(i => !i.processed && !readApplePay(i.text)).length;
+  const recent = state.data.transactions.filter(t => t.source === 'sms' || t.source === 'screenshot' || t.source === AP).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.date.localeCompare(a.date)).slice(0, 4);
   const shared = store.kind === 'supabase';
   return `<header class="top"><h1>Add</h1><a href="#home" class="iconbtn" aria-label="Close">${icon('x', 22)}</a></header>
     ${state.importResult ? importResultView() : ''}
@@ -983,11 +984,44 @@ function addView() {
           <li>New bank messages then land in the app and get filed on their own.</li>
         </ol></details>
     </section>
+    ${applePayCard()}
     <label class="tile wide-tile" tabindex="0">${icon('camera', 26, 'var(--blue)')}<b>Screenshots</b><span class="sm muted">Receipt, banking or e-wallet app, investment app. Pick several at once${onPhone() ? '' : `, drop them here, or press ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V to paste one`}. Read on this device, not uploaded.</span><input type="file" accept="image/*" data-act="shot" multiple hidden></label>
     <label class="tile wide-tile" tabindex="0">${icon('doc', 26, 'var(--brand)')}<b>Bank statements</b><span class="sm muted">Maybank, CIMB, ICICI: PDF, CSV or XLS. Pick several at once${onPhone() ? ' from Files' : ''}. Read on this device, not uploaded. Finds repeating bills.</span><input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf" data-act="statement" multiple hidden></label>
     <section><h2 class="sm muted">Or type it in</h2>
       <div class="grid4"><button data-act="tx-new">Spend</button><button data-act="bill-new">Bill</button><button data-act="task-new">To-do</button><button data-act="inv-new">Invest</button></div></section>
     ${recent.length ? `<section class="card flush"><h2 class="sm muted pad">Just came in</h2>${recent.map(txRow).join('')}</section>` : ''}`;
+}
+// Apple Pay: an automation in the iPhone's Shortcuts app sends each tap to the log_apple_pay database function.
+const applePayUrl = () => `${import.meta.env?.VITE_SUPABASE_URL || 'https://YOUR-PROJECT.supabase.co'}/rest/v1/rpc/log_apple_pay`;
+const applePayStuck = () => state.data.inbox.filter(i => !i.processed && readApplePay(i.text));
+function applePayCard() {
+  const last = state.data.inbox.filter(i => readApplePay(i.text)).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const stuck = applePayStuck();
+  const copy = (label, value) => `<span class="copyrow"><code>${esc(value)}</code><button class="chip" data-act="copy" data-text="${esc(value)}" aria-label="Copy ${label}">Copy</button></span>`;
+  const code = state.me.sms_token, key = import.meta.env?.VITE_SUPABASE_ANON_KEY;
+  return `<section class="card applepay">
+      <h2>Apple Pay</h2>
+      <p class="sm muted">${last ? `Last purchase received ${fmtShort(todayISO(new Date(last.created_at)))}${last.by_name ? ` from ${esc(last.by_name)}` : ''}.` : 'Tap to pay in a shop and it appears here, once set up on each iPhone.'}</p>
+      ${stuck.map(i => { const p = readApplePay(i.text); return `<div class="row sm stuck"><span class="grow"><b>${esc(p.merchant || 'Apple Pay')}</b> · ${esc(p.amount || 'no amount sent')}<br><small class="muted">${fmtShort(todayISO(new Date(i.created_at)))} · not counted yet, needs an amount in RM or ₹</small></span>
+        <button class="chip" data-act="ap-add" data-id="${i.id}">Add</button><button class="chip" data-act="ap-drop" data-id="${i.id}">Dismiss</button></div>`; }).join('')}
+      <details data-open="applePay" ${state.open?.applePay ? 'open' : ''}><summary>Set up on this iPhone</summary>
+        ${code && key ? `<ol class="sm">
+          <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>, and pick <b>Wallet</b> (called <b>Transaction</b> on iOS 18 and older).</li>
+          <li>Pick only your payment cards. Set it to <b>Run Immediately</b> and turn off <b>Notify When Run</b> if you see them. Start a <b>New Blank Automation</b>.</li>
+          <li>Add the action <b>Get Contents of URL</b>. Paste this as the URL: ${copy('address', applePayUrl())}</li>
+          <li>Tap the arrow on the action. Set Method to <b>POST</b>. Under Headers add <b>apikey</b> with this value: ${copy('key', key)}</li>
+          <li>Set Request Body to <b>JSON</b> and add four Text fields, named exactly as here:
+            <ul><li><b>token</b>: your personal code ${copy('code', code)}</li>
+            <li><b>amount</b>: insert the variable <b>Shortcut Input</b> (or <b>Transaction</b>), tap it, choose <b>Amount</b></li>
+            <li><b>merchant</b>: the same, but choose <b>Merchant</b></li>
+            <li><b>card</b>: the same, but choose <b>Card or Pass</b></li></ul></li>
+          <li>Press play once and choose <b>Always Allow</b>. It should answer "Connected". Then tap <b>Done</b>.</li>
+          <li>Pay for something small with a tap, then open this app. The purchase should be under Just came in.</li>
+        </ol>
+        <p class="sm muted">This code is ${esc(state.me.name)}'s. On the other iPhone, sign in as the other person and use the code shown there. Payments in apps and on websites don't run the automation. They still arrive with your statements.</p>`
+        : '<p class="sm muted">The steps appear here once you are signed in to the shared version.</p>'}
+      </details>
+    </section>`;
 }
 // Phone (installed app or touch screen): screenshots. Computer browser: bank statements.
 const onPhone = () => !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(pointer: coarse) and (max-width: 900px)').matches);
@@ -1370,7 +1404,7 @@ async function setItem(listId, i, patch) {
 // Items with "transfer" in the name (e.g. "Transfer to India") are money moved, not spent.
 const kindFor = (cat, incoming) => cat === HOLD_CAT || cat === INV_IN ? 'transfer' : cat === 'Transfers' || /transfer/i.test(cat || '') ? 'transfer' : cat === 'Investments' ? 'invest' : cat === 'Income' || cat === 'Refunds' || incoming ? 'income' : 'spend';
 
-function txDialog(t = {}) {
+function txDialog(t = {}, onSaved) {
   const out = t.amount === undefined ? true : t.amount < 0;
   openDialog(`<h2>${t.id ? 'Edit' : 'Add spending'}</h2>
     <div class="seg2"><label class="inline"><input type="radio" name="dir" value="out" ${out ? 'checked' : ''}> Money out</label><label class="inline"><input type="radio" name="dir" value="in" ${!out ? 'checked' : ''}> Money in</label></div>
@@ -1385,7 +1419,7 @@ function txDialog(t = {}) {
     if (btn === 'delete') return store.remove('transactions', t.id);
     const kind = kindFor(fd.category, fd.dir === 'in');
     const row = { amount: Math.abs(Number(fd.amount)) * (fd.dir === 'in' ? 1 : -1), currency: fd.currency, payee: fd.payee.trim(), category: fd.category, kind, date: fd.date, account_id: fd.account_id || null };
-    if (!t.id) return store.insert('transactions', { ...row, source: 'manual', by_name: state.me.name });
+    if (!t.id) { await store.insert('transactions', { ...row, source: t.source || 'manual', by_name: t.by_name || state.me.name }); return onSaved?.(); }
     await store.update('transactions', t.id, row);
     if (fd.rule && t.payee) {
       const ex = state.data.payee_rules.find(r => r.payee === t.payee);
@@ -1509,6 +1543,12 @@ function smsDialog() {
 }
 
 // ---------- imports ----------
+// An Apple Pay purchase whose amount couldn't be read (another currency, or none sent): a person fills it in.
+function applePayAdd(m) {
+  const p = readApplePay(m.text);
+  txDialog({ payee: p.merchant, date: todayISO(new Date(m.created_at)), currency: 'MYR', category: 'Other', source: AP, by_name: m.by_name, account_id: cardAccount(p.card),
+    description: `Apple Pay sent: ${p.amount || 'no amount'}` }, () => store.update('inbox', m.id, { processed: true }));
+}
 const ownOpts = () => ({ ownNames: settings().ownNames || [] });
 const applyRules = t => {
   const r = state.data.payee_rules.find(x => x.payee === t.payee);
@@ -1563,8 +1603,29 @@ async function saveReview(fd) {
   toast([n ? `Added ${n}` : '', fixed ? `${fixed} already in now set to ${acctName}` : ''].filter(Boolean).join(' · ') || 'Nothing new to add');
 }
 
+// An Apple Pay row from the inbox as a transaction, or null when the amount can't be read (it then waits on the Add screen).
+function applePayTx(m) {
+  const p = readApplePay(m.text), a = parseAmount(p.amount);
+  if (!a) return null;
+  const shop = p.merchant || 'Apple Pay';
+  const c = applyRules(classify({ date: todayISO(new Date(m.created_at)), description: shop, amount: -a.amount }, ownOpts()));
+  // Apple Pay already writes names properly ("McDonald's"): keep its spelling unless the payee was renamed.
+  const payee = c.payee.toLowerCase() === shop.toLowerCase() && /[a-z]/.test(shop) ? shop : c.payee;
+  return { key: `${AP}|${m.id}`, date: c.date, amount: c.amount, currency: a.currency, payee, category: c.category, kind: c.kind,
+    description: ['Apple Pay', shop, p.card].filter(Boolean).join(' · '), source: AP, by_name: m.by_name || null, account_id: cardAccount(p.card), created_at: m.created_at };
+}
+// CIMB's Apple Pay cards are credit cards, so prefer the card account over the savings one.
+const cardAccount = card => (/cimb/i.test(card || '') && state.data.accounts.find(a => a.bank === 'CIMB Card')?.id) || guessAccount(card || '');
+
 async function processInbox() {
   for (const m of state.data.inbox.filter(i => !i.processed)) {
+    if (readApplePay(m.text)) {
+      const t = applePayTx(m);
+      if (!t) continue;
+      await store.insertMany('transactions', [t]);
+      await store.update('inbox', m.id, { processed: true });
+      continue;
+    }
     // Keyed by inbox id so both phones processing at once can't add it twice.
     await store.insertMany('transactions', smsToItems(m.text).map((t, i) => ({ key: `sms|${m.id}|${i}`, date: t.date, amount: t.amount, currency: t.currency, payee: t.payee, category: t.category, kind: t.kind, description: t.raw, source: 'sms', by_name: m.by_name || null, account_id: guessAccount(m.text) })));
     await store.update('inbox', m.id, { processed: true });
@@ -1607,8 +1668,13 @@ async function importStatements(files) {
   // Card holds and their refunds don't count anywhere.
   const holds = holdPairs(fresh, (t, i) => i);
   fresh.forEach((t, i) => { if (holds.has(i)) Object.assign(t, { category: HOLD_CAT, kind: 'transfer' }); });
+  // Purchases already in from Apple Pay: keep the statement's row and drop the Apple Pay one, so each counts once.
+  const taps = matchApplePay(fresh, state.data.transactions, bankKey);
+  for (const [i, tap] of taps) fresh[i] = absorb(fresh[i], tap);
   state.busy = `Saving ${fresh.length} transactions…`; render();
-  await store.insertMany('transactions', fresh);
+  // One batch can't mix rows with and without a column, so every row says who paid.
+  await store.insertMany('transactions', fresh.map(t => ({ by_name: null, ...t })));
+  for (const tap of taps.values()) await store.remove('transactions', tap.id);
   const existing = new Set(state.data.bills.map(b => b.name.toLowerCase()));
   result.bills = detectBills([...state.data.transactions, ...fresh], today()).filter(b => !existing.has(b.name.toLowerCase())).slice(0, 25)
     .map(b => ({ ...b, pre: b.nach || b.months >= 4 && !/Shopping|Eating out|Groceries|Car & transport|Health|Travel/.test(b.category) }));
@@ -1684,8 +1750,10 @@ async function readScreenshot(input) {
     const have = new Map(state.data.transactions.map(t => [`${t.date}|${Number(t.amount).toFixed(2)}`, t]));
     const existing = items.map(it => have.get(`${it.date}|${Number(it.amount).toFixed(2)}`)).filter(Boolean);
     const fresh = items.filter(it => !have.has(`${it.date}|${Number(it.amount).toFixed(2)}`));
-    const already = items.length - fresh.length;
-    items.length = 0; items.push(...fresh);
+    // Or already in from Apple Pay, which the bank may list a few days later.
+    const taps = matchApplePay(fresh, state.data.transactions.filter(t => !existing.includes(t)), bankKey);
+    existing.push(...taps.values());
+    items.length = 0; items.push(...fresh.filter((_, i) => !taps.has(i)));
     const billNames = state.data.bills.map(b => (b.name || '').toLowerCase()).filter(n => n.length >= 4);
     for (const it of items) it.asBill = it.amount < 0 && (/Insurance|Subscriptions/.test(it.category) || billNames.some(n => it.payee.toLowerCase().includes(n)));
     state.busy = null;
@@ -1708,6 +1776,8 @@ app.addEventListener('focusout', e => {
 window.addEventListener('pagehide', () => todos.flushJournal());
 
 // ---------- events ----------
+// Sections marked data-open stay open when the screen redraws (e.g. after switching to Shortcuts and back).
+app.addEventListener('toggle', e => { const k = e.target.dataset?.open; if (k) state.open = { ...state.open, [k]: e.target.open }; }, true);
 app.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'INPUT') return;
@@ -1758,6 +1828,8 @@ app.addEventListener('click', e => {
       <label>1 MYR = ₹<input name="r" type="number" step="0.01" value="${rateInfo().manual ? rate() : ''}" placeholder="${rate().toFixed(2)}"></label>${btns(false)}`,
       async (_b, fd) => { setManualRate(fd.r || null); saveSettings({ manualRate: fd.r ? Number(fd.r) : null }); render(); }),
     plan: () => planDialog(),
+    'ap-add': () => applePayAdd(find('inbox', id)), 'ap-drop': () => act(() => store.update('inbox', id, { processed: true })),
+    copy: () => act(async () => { await navigator.clipboard.writeText(el.dataset.text); el.textContent = 'Copied'; setTimeout(() => { el.textContent = 'Copy'; }, 1500); }),
     'tx-new': () => txDialog(), 'tx-edit': () => txDialog(find('transactions', id)),
     sms: () => smsDialog(),
     'sheet-sync': () => syncSheet(),
