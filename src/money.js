@@ -34,8 +34,20 @@ export function convert(amount, from, to) {
   return n;
 }
 
-export function fmt(amount, cur = 'MYR', { decimals, sign = false } = {}) {
+// Amounts are hidden until you tap Show. Kept in memory only, so every fresh open starts hidden.
+const DOTS = '••••';
+let hidden = true;
+export const amountsHidden = () => hidden;
+export function setAmountsHidden(v) { hidden = !!v; }
+/** For numbers formatted outside fmt (tables, chart labels): the text, or dots while hidden. */
+export const mask = text => (hidden ? DOTS : text);
+/** Bank SMS and email text can quote amounts: hide those too. */
+export const maskText = s => (hidden ? String(s ?? '').replace(/(RM|MYR|INR|Rs\.?|₹)\s?\d[\d,]*(\.\d+)?|\b\d[\d,]*\.\d{2}\b/gi, DOTS) : String(s ?? ''));
+
+/** Format an amount. While amounts are hidden this gives dots; pass real: true for files you export. */
+export function fmt(amount, cur = 'MYR', { decimals, sign = false, real = false } = {}) {
   if (amount === null || amount === undefined || isNaN(Number(amount))) return '';
+  if (hidden && !real) return `${cur === 'INR' ? '₹' : 'RM '}${DOTS}`;
   const n = Number(amount);
   const d = decimals ?? (Math.abs(n) >= 1000 ? 0 : 2);
   const s = new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-MY', { minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(n));
