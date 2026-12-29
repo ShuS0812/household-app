@@ -938,6 +938,10 @@ const habits = () => state.data.tasks.filter(t => kindOf(t) === 'habit');
 const shopLists = () => state.data.tasks.filter(t => kindOf(t) === 'shop');
 const logDay = r => r.day || (r.at || '').slice(0, 10);
 const habitTotal = (h, day) => state.data.task_log.filter(r => r.task_id === h.id && logDay(r) === day).reduce((s, r) => s + Number(r.amount ?? 1), 0);
+// Which Apple Health number fills a habit in: steps, exercise, distance, or '' for by hand. Same rule as log_health in schema.sql.
+const healthOf = h => h.health ?? (h.unit === 'steps' ? 'steps' : '');
+// The health column arrives with setup/8-health.sql. Until that has run, saving it would fail.
+const healthReady = () => store.kind === 'local' || state.data.tasks.some(t => 'health' in t);
 const fmtNum = n => Number(n || 0).toLocaleString('en-MY', { maximumFractionDigits: 1 });
 
 // ---------- Accounts ----------
@@ -992,6 +996,8 @@ function addView() {
 // Phone (installed app or touch screen): screenshots. Computer browser: bank statements.
 const onPhone = () => !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(pointer: coarse) and (max-width: 900px)').matches);
 const appLink = () => location.origin + location.pathname;
+const healthEndpoint = () => `${import.meta.env?.VITE_SUPABASE_URL || 'https://YOUR-PROJECT.supabase.co'}/rest/v1/rpc/log_health`;
+const publicKey = () => import.meta.env?.VITE_SUPABASE_ANON_KEY || '';
 function smsEndpoint() { const u = import.meta.env?.VITE_SUPABASE_URL; return u ? `${u}/functions/v1/sms` : 'https://YOUR-PROJECT.supabase.co/functions/v1/sms'; }
 
 function importResultView() {
@@ -1324,16 +1330,24 @@ function taskDialog(t = {}) {
   });
 }
 
+const HEALTH = [['', 'By hand'], ['steps', 'Steps'], ['exercise', 'Exercise minutes'], ['distance', 'Walking + running distance (km)']];
+const HEALTH_UNIT = { steps: 'steps', exercise: 'minutes', distance: 'km' };
 const UNITS = ['steps', 'km', 'minutes', 'times', 'glasses', 'pages'];
 function habitDialog(h = {}) {
   openDialog(`<h2>${h.id ? 'Edit habit' : 'New habit'}</h2>
     <label>What<input name="title" value="${esc(h.title)}" required placeholder="e.g. Walking"></label>
     <div class="pair"><label>Daily goal<input name="target" type="number" step="any" min="0" value="${esc(h.target ?? '')}" required placeholder="8000"></label>
     <label>Measured in<select name="unit">${UNITS.map(u => `<option ${(h.unit || 'steps') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
-    <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>${btns(!!h.id)}`,
+    <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+    ${healthReady() ? `<label>Filled in by<select name="health">${HEALTH.map(([k, l]) => `<option value="${k}" ${(h.id ? healthOf(h) : '') === k ? 'selected' : ''}>${k ? `Apple Health: ${l}` : l}</option>`).join('')}</select></label>` : ''}${btns(!!h.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', h.id);
     const row = { title: fd.title.trim(), target: Number(fd.target), unit: fd.unit, assignee: fd.assignee };
+    if (fd.health !== undefined) row.health = fd.health;
+    // Apple Health numbers come from one person's phone, in a fixed unit.
+    // Picking a different unit on a linked habit means it's no longer that number.
+    if (h.id && fd.health && fd.health === healthOf(h) && fd.unit !== h.unit) fd.health = row.health = '';
+    if (fd.health) { row.unit = HEALTH_UNIT[fd.health]; if (row.assignee === 'Anyone') row.assignee = state.me.name; }
     return h.id ? store.update('tasks', h.id, row) : store.insert('tasks', { ...row, kind: 'habit', repeat: 'daily', done: false, created_by_name: state.me.name });
   });
 }
@@ -1698,7 +1712,7 @@ async function readScreenshot(input) {
 
 // ---------- To-dos tab ----------
 const todos = createTodos({ state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
-  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, fmtNum, settings, saveSettings });
+  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, healthOf, healthReady, healthEndpoint, publicKey, fmtNum, settings, saveSettings });
 app.addEventListener('input', e => { if (e.target.id === 'journal') todos.typed(e.target); });
 app.addEventListener('focusout', e => {
   if (!e.target.hasAttribute?.('data-keep')) return;
