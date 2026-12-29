@@ -1019,16 +1019,16 @@ function applePayCard() {
         <button class="chip" data-act="ap-add" data-id="${i.id}">Add</button><button class="chip" data-act="ap-drop" data-id="${i.id}">Dismiss</button></div>`; }).join('')}
       <details data-open="applePay" ${state.open?.applePay ? 'open' : ''}><summary>Set up on this iPhone</summary>
         ${code && key ? `<ol class="sm">
-          <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>, and pick <b>Wallet</b> (called <b>Transaction</b> on iOS 18 and older).</li>
-          <li>Pick only your payment cards. Set it to <b>Run Immediately</b> and turn off <b>Notify When Run</b> if you see them. Start a <b>New Blank Automation</b>.</li>
-          <li>Add the action <b>Get Contents of URL</b>. Paste this as the URL: ${copy('address', applePayUrl())}</li>
-          <li>Tap the arrow on the action. Set Method to <b>POST</b>. Under Headers add <b>apikey</b> with this value: ${copy('key', key)}</li>
-          <li>Set Request Body to <b>JSON</b> and add four Text fields, named exactly as here:
-            <ul><li><b>token</b>: your personal code ${copy('code', code)}</li>
-            <li><b>amount</b>: insert the variable <b>Shortcut Input</b> (or <b>Transaction</b>), tap it, choose <b>Amount</b></li>
-            <li><b>merchant</b>: the same, but choose <b>Merchant</b></li>
-            <li><b>card</b>: the same, but choose <b>Card or Pass</b></li></ul></li>
-          <li>Press play once and choose <b>Always Allow</b>. It should answer "Connected". Then tap <b>Done</b>.</li>
+          <li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b> (at the bottom on newer iPhones). Search <b>Wallet</b> and pick <b>When I tap a Wallet card or pass</b>. On iOS 18 and older it is called <b>Transaction</b>.</li>
+          <li>Pick only your payment cards. Set it to <b>Run Immediately</b> if you are asked. If you then see a choice of shortcuts, pick <b>New Blank Automation</b>.</li>
+          <li>In the editor, add the action <b>Get Contents of URL</b>. It is the only action you need. Paste this as the URL: ${copy('address', applePayUrl())}</li>
+          <li>Tap the arrow on the action. Set Method to <b>POST</b>. Under Headers add <code>apikey</code> with this value: ${copy('key', key)}</li>
+          <li>Set Request Body to <b>JSON</b> and add four <b>Text</b> fields. The names on the left are typed in small letters, exactly as here:
+            <ul><li><code>token</code>: paste your personal code ${copy('code', code)}</li>
+            <li><code>amount</code>: don't type a value. Tap the empty box, pick <b>Transaction</b> (or <b>Shortcut Input</b>) from the variables above the keyboard, then tap the coloured bubble and choose <b>Amount</b></li>
+            <li><code>merchant</code>: the same, but choose <b>Merchant</b></li>
+            <li><code>card</code>: the same, but choose <b>Card or Pass</b></li></ul></li>
+          <li>Press play once. If it asks to connect to a website, choose <b>Always Allow</b>. If you see an answer, it should say "Connected". Then close the editor and check the automation is on.</li>
           <li>Pay for something small with a tap, then open this app. The purchase should be under Just came in.</li>
         </ol>
         <p class="sm muted">This code is ${esc(state.me.name)}'s. On the other iPhone, sign in as the other person and use the code shown there. Payments in apps and on websites don't run the automation. They still arrive with your statements.</p>`

@@ -437,6 +437,7 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .applepay ol { padding-left: 18px; margin: 8px 0; display: grid; gap: 10px; } .applepay ul { padding-left: 16px; margin: 6px 0 0; display: grid; gap: 8px; }
 .applepay .copyrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .applepay .copyrow code { flex: 1; min-width: 0; word-break: break-all; font-size: 12px; }
 .applepay .stuck { gap: 8px; margin-top: 8px; }
+.applepay code { font-size: 12px; }
 
 /* hidden amounts */
 .curwrap { display: flex; align-items: center; gap: 6px; }
