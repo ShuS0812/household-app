@@ -253,6 +253,54 @@ grant select, insert, update, delete on all tables in schema public to authentic
 grant execute on function is_member() to authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
 
+-- Apple Health: an iPhone Shortcut posts today's numbers here and they fill in that person's linked habits.
+-- Called as POST /rest/v1/rpc/log_health with { token, day, steps, exercise, distance }. The token is members.sms_token.
+alter table tasks add column if not exists health text;     -- habit: steps | exercise | distance, '' = by hand, null = steps if measured in steps
+alter table task_log add column if not exists source text;  -- 'health' when Apple Health filled it in
+
+create or replace function log_health(jsonb) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  who text; d date; h record; raw text; val numeric; have numeric; out text := '';
+  today date := (now() at time zone 'Asia/Kuala_Lumpur')::date;
+begin
+  select display_name into who from members where sms_token = trim($1 ->> 'token');
+  if who is null then return 'Not saved: the token is wrong. Copy it again from the app.'; end if;
+
+  -- The phone's own date, so it stays right while travelling.
+  begin
+    d := coalesce(substring($1 ->> 'day' from '^\s*(\d{4}-\d{2}-\d{2})')::date, today);
+  exception when others then d := today;
+  end;
+  if d not between today - 7 and today + 1 then return 'Not saved: check the day in the Shortcut.'; end if;
+
+  for h in
+    select id, title, unit, coalesce(health, case when unit = 'steps' then 'steps' end) as metric
+    from tasks where kind = 'habit' and assignee = who order by created_at for update
+  loop
+    if h.metric is null or h.metric not in ('steps', 'exercise', 'distance') then continue; end if;
+    raw := replace(trim(coalesce($1 ->> h.metric, '')), ',', '');
+    -- Blank or zero is what a locked phone sends, so it never overwrites anything.
+    if raw !~ '^\d{1,7}(\.\d+)?(\s*[[:alpha:]]+)?$' then
+      if raw <> '' then out := out || h.title || ': could not read the number. '; end if;
+      continue;
+    end if;
+    val := round(substring(raw from '^[\d.]+')::numeric, case when h.metric = 'steps' then 0 else 1 end);
+    if val = 0 then continue; end if;
+    select coalesce(sum(coalesce(amount, 1)), 0) into have from task_log
+      where task_id = h.id and coalesce(day, (at at time zone 'Asia/Kuala_Lumpur')::date) = d;
+    -- The day's total only goes up, so a late or partial reading never undoes progress.
+    if val > have then
+      delete from task_log where task_id = h.id and coalesce(day, (at at time zone 'Asia/Kuala_Lumpur')::date) = d;
+      insert into task_log (task_id, title, by_name, at, day, amount, source) values (h.id, h.title, who, now(), d, val, 'health');
+    end if;
+    out := out || h.title || ': ' || greatest(val, have)::float8 || ' ' || coalesce(h.unit, '') || '. ';
+  end loop;
+  return case when out = '' then 'Nothing saved: no numbers arrived, or no habit of ' || who || '''s is linked to Apple Health.' else trim(out) end;
+end $$;
+revoke all on function log_health(jsonb) from public;
+grant execute on function log_health(jsonb) to anon, authenticated;
+
 -- >>> EDIT THESE: the only two people allowed in. <<<
 insert into members (email, display_name) values
   ('you@example.com', 'Shu'),
