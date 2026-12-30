@@ -53,6 +53,8 @@ export function dailyLimit(items, bills, days) {
   const total = daily.reduce((s, i) => s + (i.limit || 0), 0) - bills.filter(b => kept.has(low(b.category))).reduce((s, b) => s + (b.monthly || 0), 0);
   return total > 0 && days > 0 ? total / days : 0;
 }
+/** How far under (+) or over (−) a daily limit you are after so many days, in whole units. */
+export const dayPace = (limit, days, spent) => Math.round(limit * days - spent) || 0;
 
 /**
  * Is day-to-day spending keeping to its budget? Compared only up to the last day with payments in, because statements arrive late.
