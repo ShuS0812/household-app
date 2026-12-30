@@ -1839,7 +1839,7 @@ function dayLimitDialog() {
 const screenEndpoint = () => healthEndpoint().replace('log_health', 'log_screen_time');
 const todos = createTodos({ state, store, esc, D, F, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar,
   kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitDialog, habitLogDialog, healthOf, healthReady, healthEndpoint, screenEndpoint, publicKey, fmtNum,
-  spendOn, spendKnown, dayLimit, dayLimitDialog, eyeBtn, pushOffer, pushOn });
+  spendOn, spendKnown, dayLimit, dayLimitDialog, eyeBtn, pushOffer, pushOn, checkPush });
 app.addEventListener('focusout', e => {
   if (!e.target.hasAttribute?.('data-keep')) return;
   setTimeout(() => { if (held) render(); }, 300); // after the tap that moved the focus has landed
@@ -2069,7 +2069,13 @@ setInterval(notifyDueBills, 60 * 60 * 1000);
 
 // Notifications on this device. The `notify` function in Supabase holds the keys; until it is deployed this stays off.
 function canPush() { return store.kind === 'supabase' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
-function pushOffer() { return canPush() && Notification.permission !== 'denied' && state.push === 'off'; }
+// What the To-dos page says about notifications here: { can: true } offers the button, { why } explains why it isn't offered, null says nothing.
+function pushOffer() {
+  if (store.kind !== 'supabase' || state.push === 'on' || state.push === 'checking') return null;
+  if (!canPush()) return { why: /iPhone|iPad/.test(navigator.userAgent) ? 'To get notifications, open this app from its Home Screen icon, not in Safari.' : 'This browser can\'t show notifications. Use the app on your iPhone\'s Home Screen.' };
+  if (Notification.permission === 'denied') return { why: 'Notifications are blocked on this device. Allow them in its settings: on iPhone, Settings → Notifications → this app.' };
+  return state.push === 'off' ? { can: true } : { why: `Notifications aren't ready: ${state.pushWhy || 'setup isn\'t finished'}.`, retry: true };
+}
 const bytes = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0));
 async function subscribePush() {
   if (!canPush()) return false;
@@ -2089,11 +2095,11 @@ async function pushOn() {
 }
 // Once per opening: keep this device's sign-up fresh, or find out whether to offer it.
 async function checkPush() {
-  if (!canPush() || !store.signedIn) return;
+  if (!canPush() || !store.signedIn) { state.push = 'none'; return; }
   try {
     if (Notification.permission === 'granted') { await subscribePush(); state.push = 'on'; }
     else { await store.pushKey(); state.push = 'off'; }
-  } catch { state.push = 'none'; }
+  } catch (e) { state.push = 'none'; state.pushWhy = e.message || String(e); }
   if (state.view === 'todos') render();
 }
 
