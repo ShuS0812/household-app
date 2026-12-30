@@ -4,7 +4,7 @@ A private web app for two people, installed on each iPhone with **Add to Home Sc
 
 ## What it does
 
-- **Home**: bills that need funding now, what's left of this month's budget, investments, today's to-dos.
+- **Home**: bills that need funding now, your to-do score (today, week, month, year), what's left of this month's budget, investments, today's to-dos.
 - **Bills**: found automatically from your statements. 3 days before a due date a bill turns red and
   stays red (even when overdue) until one of you taps **Account funded**, then **Paid**. Everything can be undone.
   Optional lock-screen reminders (see below) and an "Add to calendar" file with a 3-day alert.

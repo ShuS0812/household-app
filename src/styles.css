@@ -436,3 +436,9 @@ button.eye.dark { background: transparent; border-color: rgba(255,255,255,.25); 
 .darkhead > .row:first-child { flex-wrap: wrap; }
 .darkhead > .row .gap { gap: 6px; }
 .darkhead button.ghost { padding: 0 9px; }
+
+/* Home: to-do score */
+.score .big { margin: 0; } .score .bar { display: block; margin: 6px 0 0; }
+.periods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 6px; }
+.periods div { background: var(--bg); border-radius: 12px; padding: 8px 10px; } .periods small { display: block; color: var(--muted); }
+.periods b { font-family: var(--head); font-size: 20px; } .score summary { cursor: pointer; padding: 8px 0; color: var(--brand); font-weight: 600; }
