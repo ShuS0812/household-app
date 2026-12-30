@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { goalPct, readGoal, dayStatus, hm, isDaily, dailyLimit } from '../src/planner.js';
+import { goalPct, readGoal, dayStatus, hm, isDaily, dailyLimit, dayPace } from '../src/planner.js';
 
 test('goal progress works upwards, downwards and before a starting point is set', () => {
   assert.equal(goalPct({ start: 0, now: 6, target: 24 }), 25);
@@ -39,4 +39,9 @@ test('daily limit comes from day-to-day budget items less the bills inside them'
   const items = [{ name: 'Groceries', limit: 1500 }, { name: 'Car & transport', limit: 1800 }, { name: 'Rental', limit: 4200 }, { name: 'Car EMI', limit: 900 }];
   assert.equal(dailyLimit(items, [{ name: 'Car hire purchase', category: 'Car & transport', monthly: 1200 }], 30), 70);
   assert.equal(dailyLimit([], [], 30), 0);
+});
+test('pace against the daily limit', () => {
+  assert.equal(dayPace(70, 3, 150), 60);
+  assert.equal(dayPace(70, 3, 260), -50);
+  assert.equal(dayPace(70, 1, 70.2), 0);
 });

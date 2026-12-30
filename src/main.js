@@ -8,7 +8,7 @@ import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay
 import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
-import { isDaily, dailyLimit } from './planner.js';
+import { isDaily, dailyLimit, dayPace } from './planner.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
 const store = createStore();
@@ -351,7 +351,9 @@ function budgetView() {
   const cyc = cycleAt();
   const sum = cycleSummary(cyc);
   const daysLeft = Math.max(0, Math.round((D(cyc.end) - D(today())) / 86400000) + 1);
-  const perDay = daysLeft && state.cycleOffset === 0 ? sum.left / daysLeft : null;
+  // The same daily limit as To-dos: day-to-day items only, so money still needed for bills and investing isn't offered as spendable.
+  const perDay = state.cycleOffset === 0 ? dayLimit() : 0;
+  const pace = perDay ? dayPace(perDay, daysBetweenISO(today(), cyc.start) + 1, spendBetween(cyc.start, today())) : 0;
   const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
   const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
   return `
@@ -366,7 +368,8 @@ function budgetView() {
     <section class="hero">
       <div class="sm dim">Left to spend</div>
       <div class="huge">${F(sum.left, { decimals: 0 })}</div>
-      ${perDay !== null ? `<div class="sm dim">About ${F(perDay, { decimals: 0 })} a day for the next ${daysLeft} days</div>` : ''}
+      ${perDay ? `<div class="sm">Up to ${F(perDay, { decimals: 0 })} a day for day-to-day spending</div>
+      <div class="xs dim">${pace ? `${F(Math.abs(pace), { decimals: 0 })} ${pace > 0 ? 'under' : 'over'} that so far this month` : 'Right on that so far this month'}. Bills, rent, insurance, subscriptions and investing aren't in the daily amount.</div>` : state.cycleOffset === 0 ? `<div class="sm dim">${daysLeft} day${daysLeft === 1 ? '' : 's'} left this month</div>` : ''}
       <div class="tri">
         <div><small>Income</small><b>${F(sum.planIncome, { decimals: 0 })}</b></div>
         <div><small>Invested</small><b>${F(sum.invested, { decimals: 0 })}</b></div>
@@ -1886,7 +1889,8 @@ async function readScreenshot(input) {
 // ---------- To-dos tab ----------
 // Day-to-day spending against a daily limit: yours if you set one, else worked out from this month's budget.
 const billNameSet = () => new Set(state.data.bills.map(b => (b.name || '').trim().toLowerCase()));
-const spendOn = day => { const names = billNameSet(); return state.data.transactions.filter(t => t.date === day && isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0); };
+const spendBetween = (from, to) => { const names = billNameSet(); return state.data.transactions.filter(t => t.date >= from && t.date <= to && isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0); };
+const spendOn = day => spendBetween(day, day);
 // No payment on or after a day means it hasn't been imported yet, which isn't the same as spending nothing.
 const spendKnown = day => state.data.transactions.some(t => t.date >= day && t.date <= today() && t.amount < 0);
 function budgetDayLimit() {
