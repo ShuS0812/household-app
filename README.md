@@ -62,6 +62,17 @@ safe to ship in the app; the service-role key must never go in the app.
 (steps, exercise minutes, or walking + running distance). To-dos > Habits > *Connect Apple Watch and Health* has the phone steps.
 The day's total only goes up, and blank or zero readings (a locked phone) are ignored.
 
+### Email screen (one person only)
+
+Lists unread email that needs action, and marks promotions and ticked newsletters as read with one button (with Undo).
+
+1. Supabase > SQL Editor: run `supabase/email.sql`. It switches the screen on for one login; the other can't open it.
+2. In the Google Sheet's Apps Script add a second file with `google/email.gs`. Run `emailSetup` and copy the code from the log.
+   Then Deploy > Manage deployments > edit > New version > Deploy (the link stays the same).
+3. In the app: Home > Email > *Connect*, paste the code.
+
+Email is read live from the script and never saved in the database. Emails needing action get the Gmail label "Household to-do" until Done.
+
 ### Bank SMS from iPhone automatically
 
 1. Deploy the function: `supabase functions deploy sms --no-verify-jwt`.
@@ -105,5 +116,6 @@ Needs iOS 16.4+ and the app added to the Home Screen.
 - `src/import/` statement readers (`banks.js`), categories, transfers and bill detection (`categorize.js`)
 - `src/ocr.js` screenshot reading · `src/money.js` MYR / INR
 - `src/applepay.js` Apple Pay amounts and matching with statements
+- `src/email.js` the Email screen · `google/email.gs` its Gmail side
 - `src/store.js` on-device storage or Supabase · `src/demo.js` sample data for the preview
 - `supabase/schema.sql` database · `supabase/functions/` SMS endpoint and daily reminders
