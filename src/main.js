@@ -304,21 +304,21 @@ function scoreCard() {
       <p class="muted">Week (from Monday), month and year are the average of your days so far, today included${s.year.since ? `. Counting since ${fmtShort(s.year.since)}` : ''}.</p></details>
   </section>`;
 }
-// Day-to-day money this budget month, by the same rules as the To-dos daily limit: bills, rent, insurance and investing are left
-// out on both sides. Spending in India is left out too, because it's paid from what was moved there.
+// Day-to-day money this budget month, by the same rules as To-dos: the same daily limit, with bills, rent, insurance and investing left out.
+// daysIn counts up to the newest payment that's in, because statements arrive late and missing days aren't days without spending.
 function dayToDay(cyc = thisCycle()) {
   const names = billNameSet(), days = daysBetweenISO(cyc.end, cyc.start) + 1;
-  const paid = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= today() && t.amount < 0 && t.currency !== 'INR');
-  return { days, budget: budgetDayLimit() * days, spent: paid.filter(t => isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0),
-    last: paid.reduce((m, t) => (t.date > m ? t.date : m), '') }; // last: the newest payment that's in
+  const paid = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= today() && t.amount < 0);
+  const last = paid.reduce((m, t) => (t.date > m ? t.date : m), '');
+  return { days, last, daysIn: last ? daysBetweenISO(last, cyc.start) + 1 : 0, budget: dayLimit() * days,
+    spent: paid.filter(t => isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0) };
 }
 // Is this month's spending on track?
 function paceLine(cyc, sum) {
   if (sum.left < 0) return '<div class="sm"><b class="red">Over plan</b></div>';
-  const { spent, budget, days, last } = dayToDay(cyc);
-  const p = spendPace({ spent, budget, daysIn: last ? daysBetweenISO(last, cyc.start) + 1 : 0, days });
+  const d = dayToDay(cyc), { last } = d, p = spendPace(d);
   if (p.status === 'none') return last ? '' : '<div class="sm muted">No payments in yet this month</div>';
-  const [cls, text] = { ok: ['green', 'On track'], fast: ['amber', 'Spending fast'], over: ['red', 'Over day-to-day budget'] }[p.status];
+  const [cls, text] = { ok: ['green', 'On track'], near: ['', 'A little ahead'], fast: ['amber', 'Spending fast'], over: ['red', 'Over day-to-day budget'] }[p.status];
   const pc = v => `${Math.round(v * 100)}%`;
   return `<div class="sm"><b class="${cls}">${text}</b> <span class="muted">· ${pc(p.used)} of day-to-day budget used, ${pc(p.gone)} of the month gone${daysBetweenISO(today(), last) > 1 ? ` (payments up to ${fmtShort(last)})` : ''}</span></div>`;
 }

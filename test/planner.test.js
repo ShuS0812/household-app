@@ -43,7 +43,7 @@ test('daily limit comes from day-to-day budget items less the bills inside them'
 test('spending pace: compared with how far into the month it is', () => {
   const at = (spent, daysIn) => spendPace({ spent, budget: 3000, daysIn, days: 30 }).status;
   assert.equal(at(1000, 10), 'ok');
-  assert.equal(at(1290, 10), 'ok'); // within the tenth allowed on top
+  assert.equal(at(1290, 10), 'near'); // less than a tenth ahead
   assert.equal(at(2400, 7), 'fast'); // most of it gone in the first week
   assert.equal(at(3100, 29), 'over');
   assert.equal(at(3000, 30), 'ok');
