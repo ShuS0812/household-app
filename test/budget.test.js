@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleFor, parseSms, parseSmsBatch, summarise } from '../src/budget.js';
+import { cycleFor, parseSms, parseSmsBatch, summarise, budgetVsActual } from '../src/budget.js';
 
 test('cycle from payday', () => {
   assert.deepEqual(cycleFor('2026-12-13', 25), { start: '2026-11-25', end: '2026-12-24' });
@@ -27,4 +27,15 @@ test('summary', () => {
     [{ due_date: '2026-12-05', bill: { amount: 2000 } }], { start: '2026-11-25', end: '2026-12-24' });
   assert.equal(s.spent, 250); assert.equal(s.billsTotal, 2000); assert.equal(s.left, 7750); assert.equal(s.unplanned, 7000);
   assert.equal(s.cats.find(c => c.name === 'Eating out').spent, 50);
+});
+
+test('budget vs actual adds months together, matches names loosely and puts the most over first', () => {
+  const r = budgetVsActual([
+    { cats: [{ name: 'Groceries', limit: 100, spent: 90 }, { name: 'Car EMI', limit: 50, spent: 50 }, { name: 'Insurance', limit: 30, spent: 20 }], planIncome: 500, income: 480, investTarget: 100, invested: 120 },
+    { cats: [{ name: 'groceries ', limit: 100, spent: 150 }, { name: 'Gifts', limit: 0, spent: 60 }, { name: 'Unused', limit: 0, spent: 0 }], planIncome: 500, income: 500, investTarget: 100, invested: 0 },
+  ], n => /insurance/i.test(n));
+  assert.deepEqual(r.items.map(c => [c.name, c.limit, c.spent]), [['Gifts', 0, 60], ['Groceries', 200, 240], ['Car EMI', 50, 50]]);
+  assert.deepEqual(r.expenses, { limit: 250, spent: 350 });
+  assert.deepEqual(r.insurance.map(c => c.name), ['Insurance']);
+  assert.deepEqual([r.income, r.invest], [{ limit: 1000, spent: 980 }, { limit: 200, spent: 120 }]);
 });

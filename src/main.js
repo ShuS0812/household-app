@@ -2,7 +2,7 @@ import './styles.css';
 import { scores, WEIGHTS } from './score.js';
 import { createStore } from './store.js';
 import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonths, dueDates, addDays, REMIND_DAYS } from './logic.js';
-import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
+import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES, budgetVsActual } from './budget.js';
 import { classify, txKey, detectBills, holdPairs, HOLD_CAT } from './import/categorize.js';
 import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay.js';
 import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
@@ -238,7 +238,7 @@ function download(name, text, type) {
 
 // ---------- shared UI pieces ----------
 const TABS = [['home', 'Home', 'home'], ['budget', 'Budget', 'pie'], ['bills', 'Bills', 'card'], ['invest', 'Invest', 'trend'], ['todos', 'To-dos', 'check']];
-const TAB_OF = { insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home' };
+const TAB_OF = { actual: 'budget', insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home' };
 
 // Show / hide every amount. Sits beside the MYR / INR switch, or in the header where there is no switch.
 const eyeBtn = (cls = '') => `<button type="button" class="eye ${cls}" data-act="eye" aria-pressed="${!amountsHidden()}" aria-label="${amountsHidden() ? 'Show amounts' : 'Hide amounts'}">${icon(amountsHidden() ? 'eyeoff' : 'eye', 18)}<span>${amountsHidden() ? 'Show' : 'Hide'}</span></button>`;
@@ -262,7 +262,7 @@ function render() {
   held = false;
   document.documentElement.classList.remove('cover');
   if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
-  const views = { map: mapView, home: homeView, budget: budgetView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
+  const views = { map: mapView, home: homeView, budget: budgetView, actual: actualView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
   const v = views[state.view] ? state.view : 'home';
   const active = TAB_OF[v] || v;
   const badge = occurrences().filter(o => o.state === 'action').length;
@@ -355,7 +355,7 @@ function budgetView() {
   const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
   const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
   return `
-    <header class="top wrap"><h1>Budget</h1>${curToggle('sm')}<div class="row gap toplinks"><a class="b row" href="#map">Map</a><a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
+    <header class="top wrap"><h1>Budget</h1>${curToggle('sm')}<div class="row gap toplinks"><a class="b row" href="#actual">Budget vs actual</a><a class="b row" href="#map">Map</a><a class="b row" href="#compare">Compare</a><a class="b row" href="#insights">Insights${icon('right', 16)}</a></div></header>
     ${state.cycleOffset === 0 && unmappedCount() ? `<a class="card row sm maplink" href="#map"><span><b>${unmappedCount()} payee${unmappedCount() > 1 ? 's' : ''}</b> this month not mapped to your budget</span><span class="b">Map ${icon('right', 14)}</span></a>` : ''}
     <div class="cycle">
       <button data-act="cyc" data-d="-1" aria-label="Previous month">${icon('left', 18)}</button>
@@ -476,6 +476,57 @@ function txRow(t) {
     <span class="grow"><span class="b5">${esc(t.payee || maskText(t.description).slice(0, 40) || t.category)}</span><br>
     <small class="muted">${fmtShort(t.date)} · ${esc(t.category)}${a ? ` · ${esc(a.bank || a.name)}` : ''}${src}${t.by_name ? ` · ${esc(t.by_name)}` : ''}</small></span>
     <span class="amt ${t.amount > 0 ? 'green' : ''}">${t.amount > 0 ? '+' : ''}${money(Math.abs(t.amount), t.currency)}</span></button>`;
+}
+
+// ---------- Budget vs actual ----------
+// One month, or the last six finished months added up. Months without a plan are left out: there is nothing to compare them with.
+function monthActuals(cyc) {
+  const sum = cycleSummary(cyc);
+  const refunds = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind === 'income' && t.category === 'Refunds' && t.amount > 0).reduce((s, t) => s + inDisp(t.amount, t.currency), 0);
+  return { cyc, plan: sum.plan, cats: sum.cats, planIncome: sum.planIncome, income: sum.income - refunds, investTarget: sum.investTarget, invested: sum.invested };
+}
+function actualView() {
+  const six = state.actMode === 'six';
+  const seg = `<div class="seg">${[['one', 'One month'], ['six', 'Last 6 months']].map(([k, l]) => `<button class="${(six ? 'six' : 'one') === k ? 'on' : ''}" data-act="act-mode" data-m="${k}">${l}</button>`).join('')}</div>`;
+  const head = `${back('budget', 'Budget')}<header class="top wrap"><h1>Budget vs actual</h1>${curToggle('sm')}</header>${seg}`;
+  if (six) {
+    const all = [-6, -5, -4, -3, -2, -1].map(i => monthActuals(cycleFor(today(), startDay(), i)));
+    const months = all.filter(m => m.plan);
+    if (!months.length) return `${head}<section class="card"><p class="muted">None of the last six months has a plan. Open an earlier month on Budget and set one to compare it.</p></section>`;
+    return `${head}<p class="sm muted">${months.length === 6 ? 'The last six finished months added up.' : `${months.length} of the last six finished months ${months.length === 1 ? 'has' : 'have'} a plan. Only ${months.length === 1 ? 'that one is' : 'those are'} counted.`}</p>
+      ${actualBody(months, false)}
+      <section class="card"><h2>Expenses, month by month</h2><div class="tblwrap"><table class="cattbl still acttbl"><thead><tr><th>Month</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Difference</th></tr></thead><tbody>
+      ${all.map(m => { const l = `${fmtShort(m.cyc.start)} – ${fmtShort(m.cyc.end)}`; if (!m.plan) return `<tr><td>${l}</td><td class="num muted" colspan="3">no plan</td></tr>`;
+        const x = budgetVsActual([m], isInsurance).expenses; return `<tr><td>${l}</td>${actualCells(x, 'spend', false)}</tr>`; }).join('')}
+      </tbody></table></div></section>`;
+  }
+  const cyc = cycleAt(), m = monthActuals(cyc), open = cyc.end >= today();
+  const days = daysBetweenISO(cyc.end, cyc.start) + 1, day = daysBetweenISO(today(), cyc.start) + 1;
+  return `${head}<div class="cycle"><button data-act="cyc" data-d="-1" aria-label="Previous month">${icon('left', 18)}</button>
+      <div><b>${fmtShort(cyc.start)} – ${fmtShort(cyc.end)}</b><div class="sm muted">${day < 1 ? 'Not started' : open ? `Day ${day} of ${days}` : 'Finished'}</div></div>
+      <button data-act="cyc" data-d="1" aria-label="Next month">${icon('right', 18)}</button></div>
+    ${m.plan ? actualBody([m], open) : `<section class="card"><h2>No plan for this month</h2><p class="muted">Set one to see it against what you actually spent.</p><button class="primary" data-act="plan">${lastPlan() ? 'Plan (copy last month)' : 'Start planning'}</button></section>`}`;
+}
+// Budget, actual and the gap in words. Going over is only bad for spending; for income and investing it's extra.
+function actualCells({ limit, spent }, kind, open) {
+  const n = v => mask(Math.round(v).toLocaleString('en-MY')), gap = Math.round(limit) - Math.round(spent);
+  const word = gap === 0 ? '' : kind === 'spend' ? (gap > 0 ? (open ? 'left' : 'under') : 'over') : gap < 0 ? 'extra' : open ? 'to go' : 'short';
+  const cls = kind === 'spend' ? (gap < 0 ? 'red' : 'green') : gap < 0 ? 'green' : gap > 0 && !open ? 'red' : '';
+  return `<td class="num">${n(limit)}</td><td class="num">${n(spent)}</td><td class="num ${cls}">${n(Math.abs(gap))}${word ? ` <small>${word}</small>` : ''}</td>`;
+}
+function actualBody(months, open) {
+  const r = budgetVsActual(months, isInsurance), gap = r.expenses.limit - r.expenses.spent, over = r.items.filter(c => c.spent - c.limit >= 1);
+  const tap = c => months.length === 1 ? `class="tap" data-act="cat-tx" data-c="${esc(c)}"` : '';
+  const row = c => { const p = c.limit ? c.spent / c.limit : c.spent ? 2 : 0; return `<tr ${tap(c.name)}><td><span class="b5">${esc(c.name)}</span>${!c.limit ? '<br><small class="muted">not planned</small>' : c.moved ? '<br><small class="muted">moved, not spent</small>' : ''}<div class="bar thin"><i style="width:${Math.min(100, p * 100).toFixed(1)}%" class="${p > 1 ? 'over' : p > 0.85 ? 'warn' : ''}"></i></div></td>${actualCells(c, 'spend', open)}</tr>`; };
+  const table = (first, body, foot = '') => `<div class="tblwrap"><table class="cattbl acttbl ${months.length === 1 ? '' : 'still'}"><thead><tr><th>${first}</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Difference</th></tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
+  return `<section class="hero"><div class="sm dim">Expenses against budget</div>
+      <div class="huge">${F(Math.abs(gap), { decimals: 0 })} ${gap < 0 ? 'over' : open ? 'left' : 'under'}</div>
+      <div class="sm dim">${F(r.expenses.spent, { decimals: 0 })} spent of ${F(r.expenses.limit, { decimals: 0 })}${over.length ? ` · ${over.length} item${over.length > 1 ? 's' : ''} over` : ' · nothing over'}</div></section>
+    <section class="card"><div class="row"><h2>Expenses</h2><span class="xs muted">${disp() === 'INR' ? '₹' : 'RM'}, most over first</span></div>
+      ${r.items.length ? table('Item', r.items.map(row).join(''), `<tfoot><tr><td class="b5">Total</td>${actualCells(r.expenses, 'spend', open)}</tr></tfoot>`) : '<p class="empty">No items planned or spent on.</p>'}</section>
+    <section class="card"><h2>Income, investing and insurance</h2>
+      ${table('', `<tr><td class="b5">Income</td>${actualCells(r.income, 'income', open)}</tr>
+        <tr ${tap('Investments')}><td class="b5">Investment</td>${actualCells(r.invest, 'invest', open)}</tr>${r.insurance.map(row).join('')}`)}</section>`;
 }
 
 // ---------- Insights ----------
@@ -1908,6 +1959,7 @@ app.addEventListener('click', e => {
     'shop-clear': () => act(async () => { const l = find('tasks', id); await store.update('tasks', id, { steps: (l.steps || []).filter(x => !x.done) }); }),
     'item-yes': () => act(() => setItem(id, Number(el.dataset.i), { done: true, by: me, at: new Date().toISOString() })),
     'item-no': () => act(() => setItem(id, Number(el.dataset.i), { done: false, by: null, at: null })),
+    'act-mode': () => { state.actMode = el.dataset.m; render(); },
     cmp: () => { state.cmp = el.dataset.m; render(); },
     cyc: () => { state.cycleOffset += Number(el.dataset.d); render(); },
     'start-day': () => openDialog(`<h2>When does your month start?</h2><p class="sm muted">Usually payday. The budget runs from this day to the day before it next month.</p>
