@@ -126,3 +126,26 @@ export function summarise(plan, txs, billOcc, cycle) {
     left: plannedIncome - billsTotal - spent,          // what's left after bills and spending so far
   };
 }
+
+/**
+ * Planned against actual for one or more months added together.
+ * months: [{cats: [{name, limit, spent, moved}], planIncome, income, investTarget, invested}].
+ * Items are matched by name whatever the capitals or spacing, and sorted most over budget first.
+ */
+export function budgetVsActual(months, isInsurance = () => false) {
+  const by = new Map(), pair = () => ({ limit: 0, spent: 0 }), income = pair(), invest = pair(), expenses = pair();
+  for (const m of months) {
+    income.limit += m.planIncome || 0; income.spent += m.income || 0;
+    invest.limit += m.investTarget || 0; invest.spent += m.invested || 0;
+    for (const c of m.cats) {
+      const k = c.name.trim().toLowerCase().replace(/\s+/g, ' ');
+      const x = by.get(k) || { name: c.name, limit: 0, spent: 0, moved: false };
+      x.limit += c.limit || 0; x.spent += c.spent || 0; x.moved ||= !!c.moved;
+      by.set(k, x);
+    }
+  }
+  const all = [...by.values()].filter(c => c.limit || c.spent).sort((a, b) => (b.spent - b.limit) - (a.spent - a.limit));
+  const items = all.filter(c => !isInsurance(c.name)), insurance = all.filter(c => isInsurance(c.name));
+  for (const c of items) { expenses.limit += c.limit; expenses.spent += c.spent; }
+  return { items, insurance, expenses, income, invest };
+}

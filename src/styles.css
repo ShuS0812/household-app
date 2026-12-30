@@ -432,7 +432,11 @@ button.eye.dark { background: transparent; border-color: rgba(255,255,255,.25); 
 .cover .v-add .amt, .cover .v-add .sugg { -webkit-text-security: disc; }
 .homebar .eye span, .darkhead .eye span { display: none; }
 .top.wrap { flex-wrap: wrap; }
-.toplinks { width: 100%; justify-content: flex-start; gap: 20px; }
+.toplinks { width: 100%; justify-content: flex-start; gap: 6px 18px; flex-wrap: wrap; }
 .darkhead > .row:first-child { flex-wrap: wrap; }
 .darkhead > .row .gap { gap: 6px; }
 .darkhead button.ghost { padding: 0 9px; }
+
+/* Budget vs actual */
+.cattbl.still tbody tr { cursor: default; } .cattbl.still tbody tr:hover { background: none; }
+.acttbl th { font-size: 11px; font-weight: 600; color: var(--muted); text-align: left; } .acttbl td:first-child { overflow-wrap: anywhere; }
