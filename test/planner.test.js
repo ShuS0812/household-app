@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { goalPct, readGoal, dayStatus, hm, isDaily, dailyLimit } from '../src/planner.js';
+import { goalPct, readGoal, dayStatus, hm, isDaily, dailyLimit, spendPace } from '../src/planner.js';
 
 test('goal progress works upwards, downwards and before a starting point is set', () => {
   assert.equal(goalPct({ start: 0, now: 6, target: 24 }), 25);
@@ -39,4 +39,14 @@ test('daily limit comes from day-to-day budget items less the bills inside them'
   const items = [{ name: 'Groceries', limit: 1500 }, { name: 'Car & transport', limit: 1800 }, { name: 'Rental', limit: 4200 }, { name: 'Car EMI', limit: 900 }];
   assert.equal(dailyLimit(items, [{ name: 'Car hire purchase', category: 'Car & transport', monthly: 1200 }], 30), 70);
   assert.equal(dailyLimit([], [], 30), 0);
+});
+test('spending pace: compared with how far into the month it is', () => {
+  const at = (spent, daysIn) => spendPace({ spent, budget: 3000, daysIn, days: 30 }).status;
+  assert.equal(at(1000, 10), 'ok');
+  assert.equal(at(1290, 10), 'ok'); // within the tenth allowed on top
+  assert.equal(at(2400, 7), 'fast'); // most of it gone in the first week
+  assert.equal(at(3100, 29), 'over');
+  assert.equal(at(3000, 30), 'ok');
+  assert.equal(at(0, 0), 'none');
+  assert.equal(spendPace({ spent: 50, budget: 0, daysIn: 3, days: 30 }).status, 'none');
 });

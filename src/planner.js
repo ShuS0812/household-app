@@ -53,3 +53,14 @@ export function dailyLimit(items, bills, days) {
   const total = daily.reduce((s, i) => s + (i.limit || 0), 0) - bills.filter(b => kept.has(low(b.category))).reduce((s, b) => s + (b.monthly || 0), 0);
   return total > 0 && days > 0 ? total / days : 0;
 }
+
+/**
+ * Is day-to-day spending keeping to its budget? Compared only up to the last day with payments in, because statements arrive late.
+ * A tenth of the budget is allowed on top, so one big shop early in the month isn't a warning.
+ * Returns { status: 'none' | 'ok' | 'fast' | 'over', used, gone } with used and gone as shares of the budget and the month.
+ */
+export function spendPace({ spent, budget, daysIn, days }) {
+  if (!(budget > 0) || !(daysIn > 0) || !(days > 0)) return { status: 'none', used: 0, gone: 0 };
+  const used = spent / budget, gone = Math.min(1, daysIn / days);
+  return { status: used > 1 ? 'over' : used > gone + 0.1 ? 'fast' : 'ok', used, gone };
+}
