@@ -8,7 +8,7 @@ import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay
 import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
-import { isDaily, dailyLimit } from './planner.js';
+import { isDaily, dailyLimit, spendPace } from './planner.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
 const store = createStore();
@@ -304,6 +304,24 @@ function scoreCard() {
       <p class="muted">Week (from Monday), month and year are the average of your days so far, today included${s.year.since ? `. Counting since ${fmtShort(s.year.since)}` : ''}.</p></details>
   </section>`;
 }
+// Day-to-day money this budget month, by the same rules as To-dos: the same daily limit, with bills, rent, insurance and investing left out.
+// daysIn counts up to the newest payment that's in, because statements arrive late and missing days aren't days without spending.
+function dayToDay(cyc = thisCycle()) {
+  const names = billNameSet(), days = daysBetweenISO(cyc.end, cyc.start) + 1;
+  const paid = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= today() && t.amount < 0);
+  const last = paid.reduce((m, t) => (t.date > m ? t.date : m), '');
+  return { days, last, daysIn: last ? daysBetweenISO(last, cyc.start) + 1 : 0, budget: dayLimit() * days,
+    spent: paid.filter(t => isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0) };
+}
+// Is this month's spending on track?
+function paceLine(cyc, sum) {
+  if (sum.left < 0) return '<div class="sm"><b class="red">Over plan</b></div>';
+  const d = dayToDay(cyc), { last } = d, p = spendPace(d);
+  if (p.status === 'none') return last ? '' : '<div class="sm muted">No payments in yet this month</div>';
+  const [cls, text] = { ok: ['green', 'On track'], near: ['', 'A little ahead'], fast: ['amber', 'Spending fast'], over: ['red', 'Over day-to-day budget'] }[p.status];
+  const pc = v => `${Math.round(v * 100)}%`;
+  return `<div class="sm"><b class="${cls}">${text}</b> <span class="muted">· ${pc(p.used)} of day-to-day budget used, ${pc(p.gone)} of the month gone${daysBetweenISO(today(), last) > 1 ? ` (payments up to ${fmtShort(last)})` : ''}</span></div>`;
+}
 function homeView() {
   const now = new Date(), h = now.getHours();
   const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
@@ -332,7 +350,7 @@ function homeView() {
       <div class="row sm muted"><span>Left this month</span><span>${daysToPay} day${daysToPay === 1 ? '' : 's'} to payday</span></div>
       ${sum.plan ? `<div class="big">${F(sum.left, { decimals: 0 })} <span class="muted md">of ${F(sum.planIncome, { decimals: 0 })}</span></div>
       <div class="stack"><i style="width:${pct(sum.spent, sum.planIncome)}%;background:var(--brand)"></i><i style="width:${pct(sum.invested, sum.planIncome)}%;background:var(--blue)"></i></div>
-      <div class="row sm muted wrap"><span>Spent ${F(sum.spent, { decimals: 0 })}</span><span>Invested ${F(sum.invested, { decimals: 0 })}</span><span class="${sum.left < 0 ? 'red' : 'green'} b">${sum.left < 0 ? 'Over plan' : 'On track'}</span></div>`
+      <div class="row sm muted wrap"><span>Spent ${F(sum.spent, { decimals: 0 })}</span><span>Invested ${F(sum.invested, { decimals: 0 })}</span></div>${paceLine(cyc, sum)}`
       : `<div class="big">Plan this month</div><div class="sm muted">Spent so far ${F(sum.spent, { decimals: 0 })}. Set income and limits to see what's left.</div>`}
     </a>
     <a class="card dark row" href="#invest">
