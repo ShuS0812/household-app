@@ -27,6 +27,8 @@ A private web app for two people, installed on each iPhone with **Add to Home Sc
     You review the items, change categories, or send one to Bills.
   - **Bank SMS**: paste messages, or forward them automatically with an iPhone Shortcut (shared version only).
 
+  - **Apple Pay**: taps in shops arrive through an iPhone Shortcuts automation (shared version only, see below).
+
 ## Try it on this computer
 
 ```
@@ -71,6 +73,15 @@ The day's total only goes up, and blank or zero readings (a locked phone) are ig
 The function keeps only messages with an amount and drops anything that looks like an OTP.
 The app files each message as a transaction when it opens.
 
+### Apple Pay purchases from iPhone
+
+1. Supabase > SQL Editor: paste `supabase/apple-pay.sql` and run it. No function to deploy.
+2. On each iPhone, in the app: Add > Apple Pay > *Set up on this iPhone* lists the steps with copy buttons.
+
+Only taps on a card reader run Apple's automation, not payments in apps or on websites. When the same purchase
+later comes in on a statement (same amount, same bank, up to 5 days after the tap) the statement row replaces it.
+Amounts not in RM or ₹ wait on the Add screen until someone enters them.
+
 ### Lock-screen bill reminders
 
 Needs iOS 16.4+ and the app added to the Home Screen.
@@ -87,5 +98,6 @@ Needs iOS 16.4+ and the app added to the Home Screen.
 - `src/logic.js` due dates and the 3-day rule · `src/budget.js` pay cycles and SMS parsing
 - `src/import/` statement readers (`banks.js`), categories, transfers and bill detection (`categorize.js`)
 - `src/ocr.js` screenshot reading · `src/money.js` MYR / INR
+- `src/applepay.js` Apple Pay amounts and matching with statements
 - `src/store.js` on-device storage or Supabase · `src/demo.js` sample data for the preview
 - `supabase/schema.sql` database · `supabase/functions/` SMS endpoint and daily reminders
