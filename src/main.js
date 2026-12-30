@@ -1,4 +1,5 @@
 import './styles.css';
+import { scores, WEIGHTS } from './score.js';
 import { createStore } from './store.js';
 import { todayISO, billOccurrences, nextTaskDue, relativeDay, parseISO, addMonths, dueDates, addDays, REMIND_DAYS } from './logic.js';
 import { cycleFor, parseSmsBatch, DEFAULT_CATEGORIES } from './budget.js';
@@ -287,6 +288,22 @@ function loginView() {
 }
 
 // ---------- Home ----------
+// Your own to-do score: today, and the average day this week, month and year so far.
+function scoreCard() {
+  const s = scores({ tasks: state.data.tasks, log: state.data.task_log, person: state.me.name, today: today() });
+  const n = v => (v === null ? '–' : Math.round(v)), t = s.today;
+  const cell = (label, x) => `<div><small>${label}</small><b>${n(x.score)}</b><small>${x.days ? `${x.days} day${x.days === 1 ? '' : 's'}` : 'no days yet'}</small></div>`;
+  const line = (label, v, note) => `<div class="row sm"><span>${label}</span><span class="b">${v === null ? 'Nothing to score' : `${n(v)}${note}`}</span></div>`;
+  return `<section class="card score">
+    <div class="row"><h2>Your score today</h2><span class="big">${n(t.score)}${t.score === null ? '' : '<span class="muted md"> / 100</span>'}</span></div>
+    <span class="bar"><i style="width:${n(t.score ?? 0)}%"></i></span>
+    <div class="periods">${cell('This week', s.week)}${cell('This month', s.month)}${cell('This year', s.year)}</div>
+    <details class="sm" data-open="score" ${state.open?.score ? 'open' : ''}><summary>How it adds up</summary>
+      ${line(`Habits (${WEIGHTS.habits}%)`, t.habits, ' / 100')}${line(`To-dos (${WEIGHTS.todos}%)`, t.todos, ` / 100 · ${t.done} of ${t.due} done`)}
+      <p class="muted">Habits score by how much of each daily goal you reach. To-dos score by how many you finish out of those due or overdue. If you only have one kind, it counts for everything.</p>
+      <p class="muted">Week (from Monday), month and year are the average of your days so far, today included${s.year.since ? `. Counting since ${fmtShort(s.year.since)}` : ''}.</p></details>
+  </section>`;
+}
 function homeView() {
   const now = new Date(), h = now.getHours();
   const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
@@ -310,6 +327,7 @@ function homeView() {
         <div><div class="b">${esc(o.bill.name)} · ${o.bill.variable ? '~' : ''}${money(o.bill.amount, o.bill.currency)}</div><div class="sm muted">Due ${fmtDate(o.due_date)}${acct(o.bill.account_id) ? ` · from ${esc(acct(o.bill.account_id).name)}` : ''}</div></div>
         <button class="primary" data-act="funded" data-bill="${o.bill.id}" data-due="${o.due_date}">Funded</button></div>`).join('')}
     </section>` : `<a class="card ok row" href="#bills"><span class="row gap">${icon('check', 20)}Nothing to fund in the next ${REMIND_DAYS} days</span>${icon('right', 16)}</a>`}
+    ${scoreCard()}
     <a class="card link-card" href="#budget">
       <div class="row sm muted"><span>Left this month</span><span>${daysToPay} day${daysToPay === 1 ? '' : 's'} to payday</span></div>
       ${sum.plan ? `<div class="big">${F(sum.left, { decimals: 0 })} <span class="muted md">of ${F(sum.planIncome, { decimals: 0 })}</span></div>
