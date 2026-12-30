@@ -27,9 +27,10 @@ Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const { data: { user } } = await db.auth.getUser((req.headers.get('Authorization') || '').replace(/^Bearer /i, ''));
-    const { data: members } = await db.from('members').select('email,display_name');
+    const { data: members, error: refused } = await db.from('members').select('email,display_name');
+    if (refused) throw new Error(`the function can't read members (${refused.message}): run daily.sql`);
     const me = user?.email && members?.find(m => m.email.toLowerCase() === user.email!.toLowerCase());
-    if (!user || !me) return reply({ error: 'Not allowed' }, 401);
+    if (!user || !me) return reply({ error: user ? 'this login is not in the members table' : 'sign out and in again' }, 401);
 
     const body = await req.json().catch(() => ({}));
     const k = await keys();

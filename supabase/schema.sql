@@ -310,6 +310,10 @@ create table if not exists push_keys (
 alter table push_keys enable row level security;
 revoke all on push_keys from anon, authenticated;
 grant select, insert on push_keys to service_role;
+-- New Supabase projects give the function no access to tables until it is granted.
+grant usage on schema public to service_role;
+grant select on members, tasks to service_role;
+grant select, delete on push_subscriptions to service_role;
 
 -- Screen time from an iPhone Shortcut (iOS 26, "Get App & Website Activity").
 -- POST /rest/v1/rpc/log_screen_time with { token, apps, day }. `apps` has one line per app, like "YouTube (1h 4m)".
