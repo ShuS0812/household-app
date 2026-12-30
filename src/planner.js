@@ -55,3 +55,14 @@ export function dailyLimit(items, bills, days) {
 }
 /** How far under (+) or over (−) a daily limit you are after so many days, in whole units. */
 export const dayPace = (limit, days, spent) => Math.round(limit * days - spent) || 0;
+
+/**
+ * Is day-to-day spending keeping to its budget? Compared only up to the last day with payments in, because statements arrive late.
+ * Up to a tenth of the budget ahead is 'near', so one big shop early in the month isn't a warning.
+ * Returns { status: 'none' | 'ok' | 'near' | 'fast' | 'over', used, gone } with used and gone as shares of the budget and the month.
+ */
+export function spendPace({ spent, budget, daysIn, days }) {
+  if (!(budget > 0) || !(daysIn > 0) || !(days > 0)) return { status: 'none', used: 0, gone: 0 };
+  const used = spent / budget, gone = Math.min(1, daysIn / days);
+  return { status: used > 1 ? 'over' : used > gone + 0.1 ? 'fast' : used > gone ? 'near' : 'ok', used, gone };
+}
