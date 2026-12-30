@@ -109,6 +109,13 @@ export class SupabaseStore {
     }
     this.emit();
   }
+  // The notify function: hands out the public key, and tells the other person about a new to-do.
+  async pushKey() {
+    const { data, error } = await this.client.functions.invoke('notify', { body: { key: true } });
+    if (error || !data?.key) throw new Error('notifications are not set up in Supabase yet');
+    return data.key;
+  }
+  tellOther(task_id) { this.client.functions.invoke('notify', { body: { task_id } }).catch(() => {}); }
   async savePush(sub) {
     const { error } = await this.client.from('push_subscriptions').upsert({ endpoint: sub.endpoint, subscription: sub, user_id: this.session?.user?.id }, { onConflict: 'endpoint' });
     if (error) throw error;

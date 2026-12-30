@@ -13,7 +13,7 @@ A private web app for two people, installed on each iPhone with **Add to Home Sc
 - **Insights**: six months of spending, this month against the same point last month, top places, who paid.
 - **Invest**: EPF, ASB, stocks, mutual funds, PPF, gold and more, by owner, with a trend line.
   Money sent to Moomoo, Public Gold, PPF and SIPs is counted automatically.
-- **To-dos**: five pages. *Today*: shared to-dos (who, due date, repeating), habits, mood and a journal, with arrows to look back at earlier days. *Goals*: progress from a starting point to a target. *Calendar*: shared plans plus dated to-dos. *Year*: a mood dot per day, plus what got done (today, week, streak, last 8 weeks by person). *Shopping*: lists. Mood and journal are readable only by the person who wrote them.
+- **To-dos**: *Today* shows spending, steps, screen time and other habits against their daily goals, the last 7 days, and longer-term goals. *To-dos* is one shared list; adding to it notifies the other person. *Shopping*: lists.
 - **Hidden amounts**: every amount shows as dots until you tap **Show** (top of each money screen). Leaving the app hides them again.
 - **Compare** (from Budget): this month to date vs the same day last month with budget vs actual; year to date in budget months; a month-by-month table of income, spending vs budget, bills, investing, left over, portfolio and categories.
 - **Accounts**: Maybank, CIMB and ICICI balances. Every screen switches between **MYR and INR**
@@ -49,7 +49,7 @@ Supabase (database and sign-in) plus Cloudflare Pages (hosting). Both have free 
 3. Project Settings > API: copy the URL and the *anon* key.
 4. **Cloudflare Pages**: connect the GitHub repo. Build command `npm run build`, output `dist`.
    Environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
-   (and `VITE_VAPID_PUBLIC_KEY` for reminders, below).
+   .
 5. On each iPhone open the site in **Safari** > Share > **Add to Home Screen**. Open it from the
    home screen icon and sign in.
 
@@ -82,15 +82,21 @@ Only taps on a card reader run Apple's automation, not payments in apps or on we
 later comes in on a statement (same amount, same bank, up to 5 days after the tap) the statement row replaces it.
 Amounts not in RM or ₹ wait on the Add screen until someone enters them.
 
+### To-do notifications
+
+Needs iOS 16.4+ and the app added to the Home Screen. Adding a to-do or shopping item notifies the other person.
+
+1. Run `supabase/daily.sql`.
+2. Supabase > Edge Functions > Deploy a new function > Via Editor. Name it `notify`, paste `supabase/functions/notify/index.ts`, deploy.
+3. On each phone: To-dos > To-dos > **Turn on**.
+
 ### Lock-screen bill reminders
 
 Needs iOS 16.4+ and the app added to the Home Screen.
 
-1. `npx web-push generate-vapid-keys`.
-2. Supabase > Edge Functions > Secrets: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:` your email).
-3. `supabase functions deploy remind`, and set `VITE_VAPID_PUBLIC_KEY` on Cloudflare Pages.
-4. Run the commented `cron.schedule` block at the end of `schema.sql` (09:00 Malaysia time daily).
-5. In the app tap **Turn on** for alerts on each phone.
+1. Set up to-do notifications (above) and turn them on on each phone.
+2. `supabase functions deploy remind`.
+3. Run the commented `cron.schedule` block at the end of `schema.sql` (09:00 Malaysia time daily).
 
 ## Files
 

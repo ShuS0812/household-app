@@ -4,9 +4,9 @@ import { cycleFor, DEFAULT_CATEGORIES } from './budget.js';
 
 export function seedDemo(store) {
   try {
-    if (localStorage.getItem('hh:demo-v5')) return;
+    if (localStorage.getItem('hh:demo-v6')) return;
     Object.keys(localStorage).filter(k => k.startsWith('hh:')).forEach(k => localStorage.removeItem(k)); // older sample data
-    localStorage.setItem('hh:demo-v5', '1');
+    localStorage.setItem('hh:demo-v6', '1');
   } catch { /* storage blocked: seed in memory */ }
   const t = todayISO();
   const id = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -50,13 +50,13 @@ export function seedDemo(store) {
 
   tasks.push(
     { id: id(), kind: 'habit', title: 'Read a few pages', target: 1, unit: 'times', assignee: 'Shu', repeat: 'daily', done: false, created_by_name: 'Shu' },
+    { id: id(), kind: 'habit', title: 'Screen time', target: 180, unit: 'minutes', health: 'screentime', assignee: 'Shu', repeat: 'daily', done: false, created_by_name: 'Shu' },
     { id: id(), kind: 'goal', title: 'Read 24 books', target: 24, unit: 'books', steps: { start: 0, now: 9, step: 1 }, assignee: 'Shu', repeat: 'none', done: false, created_by_name: 'Shu' },
     { id: id(), kind: 'goal', title: 'Run a half marathon', target: 21, unit: 'km', steps: { start: 3, now: 8, step: 0.5 }, assignee: 'Partner', repeat: 'none', done: false, created_by_name: 'Partner' },
     { id: id(), kind: 'goal', title: 'Holiday fund', target: 12000, unit: 'RM', steps: { start: 0, now: 4500, step: 100 }, assignee: 'Shu', repeat: 'none', done: false, created_by_name: 'Shu' },
     { id: id(), kind: 'plan', title: 'Dinner with friends', due_date: addDays(t, 2), steps: { time: '19:30' }, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: 'Partner' },
     { id: id(), kind: 'plan', title: 'Dentist', due_date: t, steps: { time: '10:00' }, assignee: 'Anyone', repeat: 'none', done: false, created_by_name: 'Shu' },
   );
-  const day_notes = Array.from({ length: 60 }, (_, i) => ({ id: id(), owner: 'shu', day: addDays(t, -1 - i), mood: [1, 2, 2, 3, 1, 4, 2, 5, 3][(i * 5) % 9], journal: null })).filter((_, i) => i % 6 !== 4);
 
   // Eight weeks of ticked-off to-dos for the progress tracker.
   const task_log = [];
@@ -69,6 +69,11 @@ export function seedDemo(store) {
   for (let d = -6; d <= 0; d++) {
     task_log.push({ id: id(), task_id: tasks[7].id, title: 'Walking', by_name: 'Shu', day: addDays(t, d), at: `${addDays(t, d)}T12:00:00.000Z`, amount: [9200, 6400, 8100, 10400, 7300, 8800, 5200][d + 6] });
     if (d % 2 === 0) task_log.push({ id: id(), task_id: tasks[8].id, title: 'Running', by_name: 'Partner', day: addDays(t, d), at: `${addDays(t, d)}T07:00:00.000Z`, amount: 3.2 });
+  }
+  const screen = tasks.find(x => x.health === 'screentime'), read = tasks.find(x => x.title === 'Read a few pages');
+  for (let d = -6; d <= 0; d++) {
+    task_log.push({ id: id(), task_id: screen.id, title: screen.title, by_name: 'Shu', day: addDays(t, d), at: `${addDays(t, d)}T14:00:00.000Z`, amount: [150, 205, 170, 95, 240, 160, 128][d + 6] });
+    if (d % 3) task_log.push({ id: id(), task_id: read.id, title: read.title, by_name: 'Shu', day: addDays(t, d), at: `${addDays(t, d)}T14:00:00.000Z`, amount: 1 });
   }
   for (const x of tasks.filter(x => x.done || x.last_done_at)) task_log.push({ id: id(), task_id: x.id, title: x.title, by_name: x.done_by || x.last_done_by, at: new Date().toISOString() });
 
@@ -118,5 +123,5 @@ export function seedDemo(store) {
     v.forEach((value, k) => investment_values.push({ id: id(), investment_id: i.id, date: addMonths(t, k - 5), value }));
   }
 
-  store.importAll({ accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log, day_notes });
+  store.importAll({ accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log });
 }

@@ -1,13 +1,12 @@
 // Runs once a day (pg_cron, see schema.sql). Sends a lock-screen push for every bill that is
 // due within 3 days or overdue and not yet marked funded or paid.
-// Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (mailto:you@example.com)
+// Signs with the keys the notify function keeps in push_keys, so deploy and use that one first.
 // Deploy: supabase functions deploy remind
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 
 const REMIND_DAYS = 3;
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-webpush.setVapidDetails(Deno.env.get('VAPID_SUBJECT')!, Deno.env.get('VAPID_PUBLIC_KEY')!, Deno.env.get('VAPID_PRIVATE_KEY')!);
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const klToday = () => iso(new Date(Date.now() + 8 * 3600e3)); // Malaysia time
@@ -33,6 +32,8 @@ function dueDates(b: any, from: string, to: string) {
 
 Deno.serve(async req => {
   if (req.headers.get('Authorization') !== `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`) return new Response('No', { status: 401 });
+  const { data: k } = await db.from('push_keys').select('public_key,private_key').eq('id', 1).single();
+  webpush.setVapidDetails(Deno.env.get('SUPABASE_URL')!, k!.public_key, k!.private_key);
   const today = klToday();
   const from = iso(new Date(Date.parse(today) - 40 * 86400e3));
   const to = iso(new Date(Date.parse(today) + REMIND_DAYS * 86400e3));

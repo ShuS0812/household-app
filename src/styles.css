@@ -388,10 +388,6 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .v-todos .pen { background: none; border: 0; width: 44px; padding: 0; flex: none; color: var(--muted); }
 .v-todos button:disabled { opacity: .35; cursor: default; }
 .seg.ptabs button { flex: 1 1 auto; min-height: 40px; padding: 0 4px; }
-.daynav { display: flex; align-items: center; margin: -8px 0 -4px -12px; }
-.daynav .quiet { margin-left: 8px; min-height: 36px; }
-.v-todos .word { display: block; text-align: left; background: var(--brand); color: #fff; border: 0; border-radius: 20px; padding: 14px 18px; white-space: normal; }
-.word span { display: block; font-size: 13px; color: #CFE3DB; } .word b { font: 700 24px/1.2 var(--head); overflow-wrap: anywhere; }
 .pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px; }
 .pills button { min-height: 36px; border: 0; background: none; padding: 0 11px; font-size: 13px; color: var(--muted); border-radius: 12px; }
 .pills button.on { background: var(--track); color: var(--ink); font-weight: 600; }
@@ -402,34 +398,20 @@ main.v-todos { --m1: #1F5C4D; --m2: #7FE0B4; --m3: #F2CC6B; --m4: #FF9C85; --m5:
 .trow.done .t { text-decoration: line-through; color: var(--muted); }
 .box { width: 24px; height: 24px; flex: none; border: 1.5px solid #15201B66; border-radius: 7px; background: #fff; display: grid; place-items: center; color: #fff; }
 .box.on { background: var(--brand); border-color: var(--brand); }
-.week7 { display: flex; gap: 5px; margin-top: 6px; }
-.week7 i { width: 9px; height: 9px; border-radius: 50%; background: var(--track); box-shadow: inset 0 0 0 1px #15201B22; } .week7 i.on { background: var(--brand); box-shadow: none; }
-.amts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 12px 36px; }
-.amts .chip { background: var(--track); border: 0; min-height: 36px; }
+.h1s { font: 700 22px/1.2 var(--head); margin: 0; }
+.day > li { border-bottom: 1px solid var(--line); } .day > li:last-child { border-bottom: 0; }
+.v-todos .drow { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: stretch; gap: 6px; width: 100%; background: none; border: 0; padding: 14px 0; text-align: left; font-weight: 400; white-space: normal; }
+.drow .row > :first-child { min-width: 0; overflow-wrap: anywhere; } .drow .row > :last-child { flex: none; } .drow .bar { display: block; margin: 0; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin: 12px 0 8px; }
+.v-todos .week button { flex-direction: column; gap: 4px; border: 0; background: none; padding: 6px 0; font-weight: 400; } .week small { color: var(--muted); }
+.week span { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--track); font-size: 12px; } .week .full { background: var(--brand); color: #fff; }
+.week .on span { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--brand); } .week .on small { color: var(--ink); font-weight: 700; }
+.v-todos h3 { font-size: 13px; color: var(--muted); margin: 16px 0 2px; }
 .v-todos .card > .quiet { margin-top: 12px; }
 .healthsetup ol { padding-left: 20px; margin: 10px 0 0; display: grid; gap: 10px; }
 .v-todos details { margin-top: 12px; } .v-todos summary { cursor: pointer; color: var(--muted); } .v-todos details p { margin-top: 8px; } .v-todos code { word-break: break-all; font-size: 12px; }
-.moods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
-.moods button { flex-direction: column; border: 0; background: none; padding: 8px 0; font-size: 13px; }
-.moods svg { width: min(46px, 86%); }
-.moods button[aria-pressed=true] { background: var(--track); font-weight: 700; box-shadow: inset 0 0 0 2px var(--brand); }
-#journal { min-height: 150px; margin: 10px 0 6px; resize: vertical; }
-.v-todos .card.total { background: var(--brand); color: #fff; border: 0; border-radius: 20px; padding: 18px; } .total p { color: #CFE3DB; } .total b { display: block; font: 700 44px/1.15 var(--head); }
-.goal { display: grid; gap: 10px; } .goal h2 { padding-top: 12px; } .goal .pair { margin-top: 2px; } .goal .pair button { font-size: 17px; }
-.gnow { font: 700 26px/1.1 var(--head); }
-.gbar { height: 10px; border-radius: 99px; background: var(--track); overflow: hidden; } .gbar i { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
-.v-todos .cal { padding: 12px; }
-.calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .calgrid > span { text-align: center; padding: 2px 0 4px; }
 .v-todos .cell { flex-direction: column; justify-content: flex-start; gap: 3px; min-height: 52px; padding: 4px 0; border: 0; border-radius: 12px; background: var(--bg); }
-.cell .n { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; font-weight: 600; } .cell.now .n { background: var(--brand); color: #fff; }
-.pips { display: flex; gap: 3px; } .pips i { width: 7px; height: 7px; border-radius: 50%; }
 .v-todos .plan { flex: 1; min-width: 0; display: flex; justify-content: flex-start; gap: 10px; border: 0; background: none; padding: 10px 0; text-align: left; white-space: normal; font-weight: 400; }
-.plan .pd { flex: none; width: 58px; } .plan .dot { flex: none; }
-.v-todos .dots { display: grid; grid-template-columns: 24px repeat(12, minmax(0, 1fr)); padding: 14px 10px; align-items: center; }
-.dots span { font-size: 12px; color: var(--muted); text-align: center; }
-.v-todos .dots button { min-height: 0; height: 26px; padding: 0; border: 0; background: none; opacity: 1; }
-.dots i { width: 17px; height: 17px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #15201B40; } .dots .now i { outline: 2px solid var(--ink); outline-offset: 2px; }
-.key { display: flex; flex-wrap: wrap; gap: 8px 20px; } .key span { display: flex; align-items: center; gap: 7px; } .key i { width: 15px; height: 15px; border-radius: 50%; }
 .invtbl td.num small { font-size: 11px; } .invtbl th.num { white-space: nowrap; }
 
 /* Apple Pay setup on the Add screen */
