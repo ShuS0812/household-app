@@ -353,7 +353,9 @@ function budgetView() {
   const daysLeft = Math.max(0, Math.round((D(cyc.end) - D(today())) / 86400000) + 1);
   // The same daily limit as To-dos: day-to-day items only, so money still needed for bills and investing isn't offered as spendable.
   const perDay = state.cycleOffset === 0 ? dayLimit() : 0;
-  const pace = perDay ? dayPace(perDay, daysBetweenISO(today(), cyc.start) + 1, spendBetween(cyc.start, today())) : 0;
+  // Counted up to the newest payment that's in: statements arrive late, and missing days aren't days without spending.
+  const lastIn = state.data.transactions.reduce((m, t) => (t.amount < 0 && t.date >= cyc.start && t.date <= today() && t.date > m ? t.date : m), '');
+  const pace = perDay && lastIn ? dayPace(perDay, daysBetweenISO(lastIn, cyc.start) + 1, spendBetween(cyc.start, lastIn)) : 0;
   const hot = sum.cats.filter(c => c.limit && c.spent / c.limit > 0.85).sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
   const txs = state.data.transactions.filter(t => t.date >= cyc.start && t.date <= cyc.end && t.kind !== 'transfer').sort((a, b) => b.date.localeCompare(a.date));
   return `
@@ -369,7 +371,7 @@ function budgetView() {
       <div class="sm dim">Left to spend</div>
       <div class="huge">${F(sum.left, { decimals: 0 })}</div>
       ${perDay ? `<div class="sm">Up to ${F(perDay, { decimals: 0 })} a day for day-to-day spending</div>
-      <div class="xs dim">${pace ? `${F(Math.abs(pace), { decimals: 0 })} ${pace > 0 ? 'under' : 'over'} that so far this month` : 'Right on that so far this month'}. Bills, rent, insurance, subscriptions and investing aren't in the daily amount.</div>` : state.cycleOffset === 0 ? `<div class="sm dim">${daysLeft} day${daysLeft === 1 ? '' : 's'} left this month</div>` : ''}
+      <div class="xs dim">${!lastIn ? 'No payments in yet this month' : `${pace ? `${F(Math.abs(pace), { decimals: 0 })} ${pace > 0 ? 'under' : 'over'} that` : 'Right on that'}, with payments in up to ${fmtShort(lastIn)}`}. Bills, rent, insurance, subscriptions and investing aren't in the daily amount.</div>` : state.cycleOffset === 0 ? `<div class="sm dim">${daysLeft} day${daysLeft === 1 ? '' : 's'} left this month</div>` : ''}
       <div class="tri">
         <div><small>Income</small><b>${F(sum.planIncome, { decimals: 0 })}</b></div>
         <div><small>Invested</small><b>${F(sum.invested, { decimals: 0 })}</b></div>
