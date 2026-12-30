@@ -112,7 +112,11 @@ export class SupabaseStore {
   // The notify function: hands out the public key, and tells the other person about a new to-do.
   async pushKey() {
     const { data, error } = await this.client.functions.invoke('notify', { body: { key: true } });
-    if (error || !data?.key) throw new Error('notifications are not set up in Supabase yet');
+    if (error || !data?.key) {
+      // The function answers with a reason of its own; no such answer means it isn't there.
+      const said = await error?.context?.json?.().catch(() => null);
+      throw new Error(/push_keys/.test(said?.error || '') ? 'run 10-daily.sql in Supabase first' : said?.error || 'the "notify" function isn\'t deployed in Supabase yet');
+    }
     return data.key;
   }
   tellOther(task_id) { this.client.functions.invoke('notify', { body: { task_id } }).catch(() => {}); }

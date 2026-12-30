@@ -176,8 +176,8 @@ export function createTodos(c) {
     const t0 = today(), tasks = plainTasks(), byDue = (x, y) => (x.due_date || '').localeCompare(y.due_date || '');
     const now = tasks.filter(t => !t.done && (!t.due_date || t.due_date <= t0)).sort(byDue), later = tasks.filter(t => !t.done && t.due_date > t0).sort(byDue);
     const done = tasks.filter(t => t.done).sort((x, y) => (y.done_at || '').localeCompare(x.done_at || '')).slice(0, 10);
-    const other = people().find(p => p !== state.me.name);
-    return `${c.pushOffer() ? `<div class="banner">Get a notification when ${esc(other || 'the other person')} adds a to-do. <button data-act="push-on">Turn on</button></div>` : ''}
+    const other = people().find(p => p !== state.me.name), push = c.pushOffer();
+    return `${!push ? '' : push.can ? `<div class="banner">Get a notification when ${esc(other || 'the other person')} adds a to-do. <button data-act="push-on">Turn on</button></div>` : `<div class="banner"><span>${esc(push.why)}</span>${push.retry ? '<button data-act="push-check">Check again</button>' : ''}</div>`}
       <section class="card"><form class="quick" data-form="task-quick"><label class="grow"><span class="sr">New to-do</span><input name="title" placeholder="Add a to-do" required autocomplete="off" maxlength="300" data-keep></label><button class="primary">Add</button></form>
       <ul>${now.map(todoRow).join('') || '<li class="empty">Nothing to do right now.</li>'}</ul>
       ${later.length ? `<h3>Coming up</h3><ul>${later.map(todoRow).join('')}</ul>` : ''}
@@ -210,7 +210,7 @@ export function createTodos(c) {
       'day-who': () => { state.dayWho = el.dataset.p; render(); },
       'day-limit': () => c.dayLimitDialog(),
       'screen-setup': () => screenDialog(),
-      'push-on': () => c.pushOn(),
+      'push-on': () => c.pushOn(), 'push-check': () => c.checkPush(),
       'habit-tick': () => { const h = find('tasks', id), d = viewDay(), tot = habitTotal(h, d);
         if (!tot) return act(() => habitSet(h, 1, { add: true, day: d }));
         return act(async () => { for (const r of state.data.task_log.filter(r => r.task_id === id && logDay(r) === d)) await store.remove('task_log', r.id); }); },
