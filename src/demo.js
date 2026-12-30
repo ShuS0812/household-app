@@ -4,9 +4,9 @@ import { cycleFor, DEFAULT_CATEGORIES } from './budget.js';
 
 export function seedDemo(store) {
   try {
-    if (localStorage.getItem('hh:demo-v6')) return;
+    if (localStorage.getItem('hh:demo-v7')) return;
     Object.keys(localStorage).filter(k => k.startsWith('hh:')).forEach(k => localStorage.removeItem(k)); // older sample data
-    localStorage.setItem('hh:demo-v6', '1');
+    localStorage.setItem('hh:demo-v7', '1');
   } catch { /* storage blocked: seed in memory */ }
   const t = todayISO();
   const id = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -123,5 +123,27 @@ export function seedDemo(store) {
     v.forEach((value, k) => investment_values.push({ id: id(), investment_id: i.id, date: addMonths(t, k - 5), value }));
   }
 
-  store.importAll({ accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log });
+  // The Email screen, linked to made-up mail (demoMail below).
+  try { localStorage.setItem('hh:mail_link', JSON.stringify([{ id: id(), code: 'demo', senders: ['news@dailymarkets.example', 'jobs@careers.example'] }])); } catch {}
+
+  store.importAll({ suggestions: [{ id: id(), key: 'setting|sheet', kind: 'setting', status: 'setting', name: 'Google Sheet link', link: 'https://example.com/demo', subject: '', source: new Date().toISOString() }], accounts, bills, bill_events, tasks, budget_plans, transactions, investments, investment_values, inbox: [], payee_rules: [], task_log });
+}
+
+/** Made-up answers in the shape google/email.gs gives. */
+export async function demoMail(_url, _code, op, ids) {
+  if (op !== 'list') return { ids };
+  const t = todayISO(), at = n => `${addDays(t, -n)}T03:00:00.000Z`;
+  let k = 0; const ids_ = n => Array.from({ length: n }, () => `demo${++k}`);
+  const s = (name, email, n, subject) => ({ name, email, subject, ids: ids_(n) });
+  const a = (name, subject, days, extra = {}) => ({ ids: ids_(1), name, subject, date: at(days), opened: false, link: 'https://mail.google.com/mail/u/0/#all/demo', ...extra });
+  return {
+    at: new Date().toISOString(), days: 14,
+    actions: [
+      a('Phone company', 'Reminder: your bill is due', 1, { ids: ids_(3), amount: 91.6, currency: 'MYR', due: addDays(t, -2) }),
+      a('My bank', 'Your credit card e-statement is ready', 1, { amount: 1840.25, currency: 'MYR', due: addDays(t, 17) }),
+      a('Investment platform', 'Action needed: please confirm your details', 6, { opened: true }),
+    ],
+    promos: [s('Clothing store', 'a@shop.example', 9, 'New looks are in'), s('Airline', 'b@fly.example', 8, 'Year-end fares'), s('Hotel club', 'c@stay.example', 6, 'Double points'), s('Pizza place', 'd@pizza.example', 5, 'Super Tuesday'), s('Travel site', 'e@trip.example', 4, 'One more getaway')],
+    others: [s('Daily Markets', 'news@dailymarkets.example', 11, 'What moved today'), s('Career alerts', 'jobs@careers.example', 7, '12 new jobs for you'), s('Startup ideas', 'hi@ideas.example', 4, 'Idea of the day'), s('Internet provider', 'noreply@net.example', 1, 'Thank you for your payment')],
+  };
 }

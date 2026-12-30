@@ -26,7 +26,7 @@ export class LocalStore {
   async init() {}
   async whoami() {
     let s = {}; try { s = JSON.parse(localStorage.getItem(this.prefix + 'settings') || '{}'); } catch {}
-    return { email: null, name: s.currentUser || 'Me' };
+    return { email: null, name: s.currentUser || 'Me', email_screen: !!import.meta.env?.VITE_DEMO && s.currentUser === 'Shu' };
   }
   async list(t) { return this.read(t); }
   async insert(t, row) {
@@ -84,7 +84,7 @@ export class SupabaseStore {
     const email = this.session?.user?.email || null;
     const members = await this.list('members').catch(() => []);
     const m = members.find(x => x.email?.toLowerCase() === email?.toLowerCase());
-    return { email, name: m?.display_name || email?.split('@')[0] || 'Me', sms_token: m?.sms_token || null };
+    return { email, name: m?.display_name || email?.split('@')[0] || 'Me', sms_token: m?.sms_token || null, email_screen: !!m?.email_screen };
   }
   // Supabase returns at most 1,000 rows per request, so read big tables (transactions) in pages.
   async list(t) {

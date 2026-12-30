@@ -8,6 +8,7 @@ import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay
 import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
+import { createEmail } from './email.js';
 import { isDaily, dailyLimit, spendPace } from './planner.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
@@ -94,10 +95,11 @@ function go(view) { if (location.hash.slice(1) === view) route(); else location.
 
 async function refresh() {
   try {
-    if (store.kind === 'supabase' && !store.signedIn) { render(); return; }
+    if (store.kind === 'supabase' && !store.signedIn) { state.me = { name: 'Me' }; mail.sync(); render(); return; }
     const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(() => [])));
     TABLE_NAMES.forEach((t, i) => (state.data[t] = res[i]));
     state.me = await store.whoami();
+    mail.sync();
     state.loaded = true;
     if (!state.push) { state.push = 'checking'; checkPush(); }
     await processInbox();
@@ -238,7 +240,7 @@ function download(name, text, type) {
 
 // ---------- shared UI pieces ----------
 const TABS = [['home', 'Home', 'home'], ['budget', 'Budget', 'pie'], ['bills', 'Bills', 'card'], ['invest', 'Invest', 'trend'], ['todos', 'To-dos', 'check']];
-const TAB_OF = { actual: 'budget', insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home' };
+const TAB_OF = { actual: 'budget', insights: 'budget', compare: 'budget', accounts: 'home', prefs: 'home', email: 'home' };
 
 // Show / hide every amount. Sits beside the MYR / INR switch, or in the header where there is no switch.
 const eyeBtn = (cls = '') => `<button type="button" class="eye ${cls}" data-act="eye" aria-pressed="${!amountsHidden()}" aria-label="${amountsHidden() ? 'Show amounts' : 'Hide amounts'}">${icon(amountsHidden() ? 'eyeoff' : 'eye', 18)}<span>${amountsHidden() ? 'Show' : 'Hide'}</span></button>`;
@@ -262,7 +264,7 @@ function render() {
   held = false;
   document.documentElement.classList.remove('cover');
   if (store.kind === 'supabase' && !store.signedIn) { app.innerHTML = loginView(); return; }
-  const views = { map: mapView, home: homeView, budget: budgetView, actual: actualView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView };
+  const views = { map: mapView, home: homeView, budget: budgetView, actual: actualView, insights: insightsView, compare: compareView, bills: billsView, invest: investView, todos: todos.view, accounts: accountsView, add: addView, review: reviewView, prefs: prefsView, email: mail.view };
   const v = views[state.view] ? state.view : 'home';
   const active = TAB_OF[v] || v;
   const badge = occurrences().filter(o => o.state === 'action').length;
@@ -345,6 +347,7 @@ function homeView() {
         <div><div class="b">${esc(o.bill.name)} · ${o.bill.variable ? '~' : ''}${money(o.bill.amount, o.bill.currency)}</div><div class="sm muted">Due ${fmtDate(o.due_date)}${acct(o.bill.account_id) ? ` · from ${esc(acct(o.bill.account_id).name)}` : ''}</div></div>
         <button class="primary" data-act="funded" data-bill="${o.bill.id}" data-due="${o.due_date}">Funded</button></div>`).join('')}
     </section>` : `<a class="card ok row" href="#bills"><span class="row gap">${icon('check', 20)}Nothing to fund in the next ${REMIND_DAYS} days</span>${icon('right', 16)}</a>`}
+    ${mail.homeCard()}
     ${scoreCard()}
     <a class="card link-card" href="#budget">
       <div class="row sm muted"><span>Left this month</span><span>${daysToPay} day${daysToPay === 1 ? '' : 's'} to payday</span></div>
@@ -1927,6 +1930,8 @@ const screenEndpoint = () => healthEndpoint().replace('log_health', 'log_screen_
 const todos = createTodos({ state, store, esc, D, F, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar,
   kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitDialog, habitLogDialog, healthOf, healthReady, healthEndpoint, screenEndpoint, publicKey, fmtNum,
   spendOn, spendKnown, dayLimit, dayLimitDialog, eyeBtn, pushOffer, pushOn, checkPush });
+const mail = createEmail({ state, store, esc, fmtShort, today, render, openDialog, back, eyeBtn, sheetUrl: () => sheetConf().url,
+  call: import.meta.env.VITE_DEMO ? async (...a) => (await import('./demo.js')).demoMail(...a) : undefined });
 app.addEventListener('focusout', e => {
   if (!e.target.hasAttribute?.('data-keep')) return;
   setTimeout(() => { if (held) render(); }, 300); // after the tap that moved the focus has landed
@@ -2004,6 +2009,7 @@ app.addEventListener('click', e => {
       async () => { store.importAll(Object.fromEntries(TABLE_NAMES.map(t => [t, []]))); await refresh(); }),
     signout: () => store.signOut(),
     ...todos.actions(el),
+    ...mail.actions(el),
   };
   H[a]?.();
 });
@@ -2011,6 +2017,7 @@ app.addEventListener('click', e => {
 app.addEventListener('change', async e => {
   const sug = e.target.closest('form[data-form="bill-suggest"]');
   if (sug && state.importResult && /^b\d+$/.test(e.target.name)) { state.importResult.bills[+e.target.name.slice(1)].pre = e.target.checked; return; }
+  if (e.target.dataset.mailsender !== undefined) return mail.onChange(e.target);
   if (e.target.dataset.map !== undefined) {
     const x = state.mapList?.[+e.target.dataset.map], c = e.target.value;
     if (c === '__new') { render(); return x && newCategory(n => mapPayee(x, n), x.payee); }
@@ -2099,6 +2106,7 @@ function route() {
   if (state.view !== 'map') state.mapCat = null; // the "payments under one item" view ends when you leave Map
   state.error = null;
   render();
+  if (state.view === 'email') mail.open();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
