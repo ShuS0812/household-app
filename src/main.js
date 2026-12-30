@@ -7,11 +7,12 @@ import { AP, parseAmount, readApplePay, matchApplePay, absorb } from './applepay
 import { convert, fmt, show, mask, maskText, amountsHidden, setAmountsHidden, rate, rateInfo, setManualRate, refreshRate } from './money.js';
 import { icon } from './icons.js';
 import { createTodos } from './todos.js';
+import { isDaily, dailyLimit } from './planner.js';
 import { fetchSheet, sheetToInvestments, applySheet, suggestionRows, matchingBill, mainOwner, countryOf } from './sheet.js';
 
 const store = createStore();
 const app = document.getElementById('app');
-const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions', 'day_notes'];
+const TABLE_NAMES = ['bills', 'bill_events', 'tasks', 'transactions', 'budget_plans', 'accounts', 'investments', 'investment_values', 'inbox', 'payee_rules', 'task_log', 'members', 'suggestions'];
 const state = {
   view: 'home',
   data: Object.fromEntries(TABLE_NAMES.map(t => [t, []])),
@@ -28,7 +29,7 @@ const fmtDate = iso => iso ? D(iso).toLocaleDateString('en-MY', { weekday: 'shor
 const fmtShort = iso => iso ? D(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short' }) : '';
 // Preferences that change the numbers (month start, your names for own transfers, your exchange rate) are shared
 // between all devices through a 'setting' row in the suggestions table. The rest stays on this device.
-const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate', 'invNames', 'words'];
+const SHARED_PREFS = ['startDay', 'ownNames', 'manualRate', 'invNames', 'dayLimit'];
 const PREFS_KEY = 'setting|prefs';
 const localSettings = () => { try { return JSON.parse(localStorage.getItem('hh:settings') || '{}'); } catch { return {}; } };
 const prefsRow = () => (state.data.suggestions || []).find(r => r.key === PREFS_KEY);
@@ -93,10 +94,11 @@ function go(view) { if (location.hash.slice(1) === view) route(); else location.
 async function refresh() {
   try {
     if (store.kind === 'supabase' && !store.signedIn) { render(); return; }
-    const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(e => { if (t === 'day_notes') state.noDays = /does not exist|schema cache/i.test(e.message || ''); return []; })));
+    const res = await Promise.all(TABLE_NAMES.map(t => store.list(t).catch(() => [])));
     TABLE_NAMES.forEach((t, i) => (state.data[t] = res[i]));
     state.me = await store.whoami();
     state.loaded = true;
+    if (!state.push) { state.push = 'checking'; checkPush(); }
     await processInbox();
     await syncPrefs();
   } catch (e) { state.error = e.message || String(e); }
@@ -252,7 +254,7 @@ const back = (to, label) => `<a class="back" href="#${to}">${icon('left', 16)}${
 const bankTag = a => a ? `<span class="bank b-${esc((a.bank || '').toLowerCase())}">${esc(a.bank || a.name)}</span>` : '';
 
 // A live update from the other phone must not wipe what's being typed: hold the redraw until the field is left.
-const typingNow = () => { const f = document.activeElement; return state.view === 'todos' && f?.matches?.('main.v-todos [data-keep]') && (f.dataset.keep === 'always' || f.value) ? f : null; };
+const typingNow = () => { const f = document.activeElement; return state.view === 'todos' && f?.matches?.('main.v-todos [data-keep]') && f.value ? f : null; };
 let held = false;
 function render() {
   if (typingNow()) { held = true; return; }
@@ -943,7 +945,7 @@ function stepsBar(t) {
   return `<span class="steps"><span class="bar"><i style="width:${pct(d, st.length)}%"></i></span><small class="muted">${d}/${st.length} steps</small></span>`;
 }
 const kindOf = t => t.kind || 'task';
-const plainTasks = () => state.data.tasks.filter(t => kindOf(t) === 'task');
+const plainTasks = () => state.data.tasks.filter(t => ['task', 'plan'].includes(kindOf(t))); // 'plan': dated plans from the old Calendar page
 const habits = () => state.data.tasks.filter(t => kindOf(t) === 'habit');
 const shopLists = () => state.data.tasks.filter(t => kindOf(t) === 'shop');
 const logDay = r => r.day || (r.at || '').slice(0, 10);
@@ -1376,6 +1378,12 @@ function billDialog(b = {}, onSaved) {
   });
 }
 
+// Add a to-do and tell the other person. The to-do is saved even if the notification can't be sent.
+async function addTask(row) {
+  const t = await store.insert('tasks', { ...row, created_by_name: state.me.name });
+  store.tellOther?.(t.id);
+  return t;
+}
 function taskDialog(t = {}) {
   openDialog(`<h2>${t.id ? 'Edit to-do' : 'New to-do'}</h2>
     <label>What<input name="title" value="${esc(t.title)}" required></label>
@@ -1386,12 +1394,12 @@ function taskDialog(t = {}) {
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', t.id);
     const row = { title: fd.title.trim(), assignee: fd.assignee, due_date: fd.due_date || null, repeat: fd.repeat, notes: fd.notes };
-    return t.id ? store.update('tasks', t.id, row) : store.insert('tasks', { ...row, done: false, created_by_name: state.me.name });
+    return t.id ? store.update('tasks', t.id, row) : addTask({ ...row, done: false });
   });
 }
 
-const HEALTH = [['', 'By hand'], ['steps', 'Steps'], ['exercise', 'Exercise minutes'], ['distance', 'Walking + running distance (km)']];
-const HEALTH_UNIT = { steps: 'steps', exercise: 'minutes', distance: 'km' };
+const HEALTH = [['', 'By hand'], ['steps', 'Steps'], ['exercise', 'Exercise minutes'], ['distance', 'Walking + running distance (km)'], ['screentime', 'iPhone screen time']];
+const HEALTH_UNIT = { steps: 'steps', exercise: 'minutes', distance: 'km', screentime: 'minutes' };
 const UNITS = ['steps', 'km', 'minutes', 'times', 'glasses', 'pages'];
 function habitDialog(h = {}) {
   openDialog(`<h2>${h.id ? 'Edit habit' : 'New habit'}</h2>
@@ -1399,7 +1407,7 @@ function habitDialog(h = {}) {
     <div class="pair"><label>Daily goal<input name="target" type="number" step="any" min="0" value="${esc(h.target ?? '')}" required placeholder="8000"></label>
     <label>Measured in<select name="unit">${UNITS.map(u => `<option ${(h.unit || 'steps') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label></div>
     <label>Whose<select name="assignee">${['Anyone', ...people()].map(o => `<option ${(h.assignee || state.me.name) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
-    ${healthReady() ? `<label>Filled in by<select name="health">${HEALTH.map(([k, l]) => `<option value="${k}" ${(h.id ? healthOf(h) : '') === k ? 'selected' : ''}>${k ? `Apple Health: ${l}` : l}</option>`).join('')}</select></label>` : ''}${btns(!!h.id)}`,
+    ${healthReady() ? `<label>Filled in by<select name="health">${HEALTH.map(([k, l]) => `<option value="${k}" ${(h.id ? healthOf(h) : '') === k ? 'selected' : ''}>${k && k !== 'screentime' ? `Apple Health: ${l}` : l}</option>`).join('')}</select></label>` : ''}${btns(!!h.id)}`,
   async (btn, fd) => {
     if (btn === 'delete') return store.remove('tasks', h.id);
     const row = { title: fd.title.trim(), target: Number(fd.target), unit: fd.unit, assignee: fd.assignee };
@@ -1420,8 +1428,9 @@ async function habitSet(h, value, { add = false, day = today() } = {}) {
 function habitLogDialog(h, day = today()) {
   openDialog(`<h2>${esc(h.title)}</h2><p class="sm muted">Total for the day. This replaces what's logged for that day.</p>
     <div class="pair"><label>${esc(h.unit || 'times')}<input name="v" type="number" step="any" min="0" value="${habitTotal(h, day) || ''}" required inputmode="decimal"></label>
-    <label>Day<input name="day" type="date" value="${day}" max="${today()}" required></label></div>${btns(false)}`,
-  (_b, fd) => habitSet(h, Number(fd.v), { day: fd.day }));
+    <label>Day<input name="day" type="date" value="${day}" max="${today()}" required></label></div>
+    ${btns(false)}<button class="link" value="edit" formnovalidate>Change the goal (${fmtNum(h.target)} ${esc(h.unit || 'times')})</button>`,
+  (b, fd) => (b === 'edit' ? habitDialog(h) : habitSet(h, Number(fd.v), { day: fd.day })));
 }
 function shopDialog(l = {}) {
   openDialog(`<h2>${l.id ? 'Edit list' : 'New shopping list'}</h2>
@@ -1806,15 +1815,35 @@ async function readScreenshot(input) {
 }
 
 // ---------- To-dos tab ----------
-const todos = createTodos({ state, store, esc, D, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar, pct,
-  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitLogDialog, healthOf, healthReady, healthEndpoint, publicKey, fmtNum, settings, saveSettings });
-app.addEventListener('input', e => { if (e.target.id === 'journal') todos.typed(e.target); });
+// Day-to-day spending against a daily limit: yours if you set one, else worked out from this month's budget.
+const billNameSet = () => new Set(state.data.bills.map(b => (b.name || '').trim().toLowerCase()));
+const spendOn = day => { const names = billNameSet(); return state.data.transactions.filter(t => t.date === day && isDaily(t, names)).reduce((s, t) => s - inDisp(t.amount, t.currency), 0); };
+// No payment on or after a day means it hasn't been imported yet, which isn't the same as spending nothing.
+const spendKnown = day => state.data.transactions.some(t => t.date >= day && t.date <= today() && t.amount < 0);
+function budgetDayLimit() {
+  const cyc = thisCycle(), plan = planFor(cyc.start);
+  if (!plan) return 0;
+  const every = { monthly: 1, quarterly: 3, 'half-yearly': 6, yearly: 12 };
+  const bills = state.data.bills.filter(b => b.active !== false && every[b.frequency]).map(b => ({ name: b.name, category: billCat(b), monthly: inDisp(b.amount, b.currency) / every[b.frequency] }));
+  return dailyLimit(planItems(plan).map(i => ({ name: i.name, limit: inDisp(i.limit, plan.currency) })), bills, daysBetweenISO(cyc.end, cyc.start) + 1);
+}
+const dayLimit = () => { const l = settings().dayLimit; return l?.amount ? inDisp(l.amount, l.currency) : budgetDayLimit(); };
+function dayLimitDialog() {
+  const own = settings().dayLimit?.amount, auto = budgetDayLimit(), v = dayLimit();
+  openDialog(`<h2>Daily spending</h2><p class="sm muted">The most to spend in a day for both of you. Bills, rent, insurance and subscriptions aren't counted.</p>
+    <label>Daily limit (${disp()})<input class="secret" name="v" type="number" step="1" min="0" inputmode="decimal" value="${own && v ? Math.round(v) : ''}" placeholder="${auto ? 'From your budget' : 'e.g. 200'}"></label>
+    ${auto ? '<p class="xs muted">Leave empty to use the amount worked out from your budget.</p>' : ''}
+    ${btns(false)}<button class="link" value="add" formnovalidate>Add something you spent</button>`,
+  async (b, fd) => { if (b === 'add') { go('add'); return; } saveSettings({ dayLimit: Number(fd.v) > 0 ? { amount: Number(fd.v), currency: disp() } : null }); render(); });
+}
+const screenEndpoint = () => healthEndpoint().replace('log_health', 'log_screen_time');
+const todos = createTodos({ state, store, esc, D, F, fmtShort, today, people, personColor, pname, byAdder, find, act, render, openDialog, btns, stepsBar,
+  kindOf, plainTasks, habits, shopLists, logDay, habitTotal, habitSet, habitDialog, habitLogDialog, healthOf, healthReady, healthEndpoint, screenEndpoint, publicKey, fmtNum,
+  spendOn, spendKnown, dayLimit, dayLimitDialog, eyeBtn, pushOffer, pushOn });
 app.addEventListener('focusout', e => {
   if (!e.target.hasAttribute?.('data-keep')) return;
-  if (e.target.id === 'journal') todos.flushJournal();
   setTimeout(() => { if (held) render(); }, 300); // after the tap that moved the focus has landed
 });
-window.addEventListener('pagehide', () => todos.flushJournal());
 
 // ---------- events ----------
 // Sections marked data-open stay open when the screen redraws (e.g. after switching to Shortcuts and back).
@@ -1839,7 +1868,7 @@ app.addEventListener('click', e => {
     'undo-event': () => act(() => store.remove('bill_events', id)),
     'bill-new': () => billDialog(), 'bill-edit': () => billDialog(find('bills', id)),
     ics: () => download('household-bills.ics', icsForBills(), 'text/calendar'),
-    notify: async () => { if ('Notification' in window) { await Notification.requestPermission(); await subscribePush(); } render(); notifyDueBills(); },
+    notify: async () => { if ('Notification' in window) { await Notification.requestPermission(); await checkPush(); } render(); notifyDueBills(); },
     'task-yes': () => act(async () => {
       const t = find('tasks', id);
       if (!t.done) await store.insert('task_log', { task_id: id, title: t.title, by_name: me, at: now });
@@ -1948,9 +1977,9 @@ app.addEventListener('submit', e => {
     const keep = document.activeElement?.name === 't';
     l.steps = [...(l.steps || []), ...items]; render();
     if (keep) app.querySelector(`form[data-form="item-add"][data-id="${l.id}"] input`)?.focus();
-    act(() => store.update('tasks', l.id, { steps: l.steps }));
+    act(async () => { await store.update('tasks', l.id, { steps: l.steps }); if (items.length) store.tellOther?.(l.id); });
   }
-  else if (kind === 'task-quick') { form.reset(); act(() => store.insert('tasks', { title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, created_by_name: me, due_date: null })); }
+  else if (kind === 'task-quick') { form.reset(); act(() => addTask({ title: fd.title.trim(), assignee: 'Anyone', repeat: 'none', done: false, due_date: null })); }
   else if (kind === 'sheet') act(async () => { await saveSheetConf({ url: fd.url.trim(), token: fd.token.trim() }); await refresh(); await syncSheet(); });
   else if (kind === 'names') { saveSettings({ names: [fd.a.trim() || 'Me', fd.b.trim() || 'Partner'], currentUser: fd.me }); refresh(); }
   else if (kind === 'own') {
@@ -1977,7 +2006,7 @@ app.addEventListener('submit', e => {
 function route() {
   if (location.hash.startsWith('#habit?')) { habitFromUrl(new URLSearchParams(location.hash.slice(7))); return; }
   if (location.hash.startsWith('#planner?')) { plannerFromUrl(location.hash.slice(9)); return; }
-  if (state.view === 'todos') todos.flushJournal();
+  if (location.hash.startsWith('#todos-')) state.todoTab = location.hash.slice(7); // from a notification
   state.view = (location.hash.slice(1) || 'home').split('-')[0];
   if (state.view !== 'map') state.mapCat = null; // the "payments under one item" view ends when you leave Map
   state.error = null;
@@ -2026,7 +2055,7 @@ window.addEventListener('vite:preloadError', e => {
   try { if (sessionStorage.getItem('hh:reloaded') === String(Math.floor(Date.now() / 60000))) return; sessionStorage.setItem('hh:reloaded', String(Math.floor(Date.now() / 60000))); } catch {}
   e.preventDefault(); location.reload();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { todos.flushJournal(); hideOnLeave(); } else refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideOnLeave(); else refresh(); });
 // Leaving the app hides amounts again, so it never reopens with them showing.
 function hideOnLeave() {
   if (amountsHidden()) return;
@@ -2038,14 +2067,34 @@ function hideOnLeave() {
 document.documentElement.classList.add('masked');
 setInterval(notifyDueBills, 60 * 60 * 1000);
 
+// Notifications on this device. The `notify` function in Supabase holds the keys; until it is deployed this stays off.
+function canPush() { return store.kind === 'supabase' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function pushOffer() { return canPush() && Notification.permission !== 'denied' && state.push === 'off'; }
+const bytes = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0));
 async function subscribePush() {
-  const key = import.meta.env?.VITE_VAPID_PUBLIC_KEY;
-  if (!key || store.kind !== 'supabase' || !('serviceWorker' in navigator)) return;
+  if (!canPush()) return false;
+  const key = await store.pushKey();
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  const same = sub && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey || []))) === btoa(String.fromCharCode(...bytes(key)));
+  if (sub && !same) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
+  await store.savePush(sub.toJSON());
+  return true;
+}
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') { checkPush(); return; }
+  try { await subscribePush(); state.push = 'on'; toast('Notifications are on'); }
+  catch (e) { state.error = `Couldn't turn notifications on: ${e.message || e}`; render(); }
+}
+// Once per opening: keep this device's sign-up fresh, or find out whether to offer it.
+async function checkPush() {
+  if (!canPush() || !store.signedIn) return;
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    await store.savePush(sub.toJSON());
-  } catch {}
+    if (Notification.permission === 'granted') { await subscribePush(); state.push = 'on'; }
+    else { await store.pushKey(); state.push = 'off'; }
+  } catch { state.push = 'none'; }
+  if (state.view === 'todos') render();
 }
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('sw.js').catch(() => {});

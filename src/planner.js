@@ -1,7 +1,4 @@
-// Pure helpers for the To-dos tab (goals, calendar, year). No DOM, so they can be tested.
-import { addDays, parseISO } from './logic.js';
-
-const pad = n => String(n).padStart(2, '0');
+// Pure helpers for the To-dos tab (goals and the daily summary). No DOM, so they can be tested.
 const num = v => (v === '' || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 
 /** How far a goal is from its starting point to its target, 0 to 100. Works for goals that go down (weight). */
@@ -11,37 +8,48 @@ export function goalPct({ start, now, target }) {
   if (!span) return now === target ? 100 : 0;
   return Math.max(0, Math.min(100, ((now - start) / span) * 100));
 }
-/** One tap on − or +. Never goes below zero. */
-export const stepGoal = (g, dir) => Math.max(0, Math.round(((g.now || 0) + dir * (g.step || 1)) * 100) / 100);
 
 /** Check what was typed for a goal. Returns { goal } or { error }. */
 export function readGoal(v) {
-  const g = { start: num(v.start), now: num(v.now), target: num(v.target), step: num(v.step) ?? 1 };
+  const g = { start: num(v.start), now: num(v.now), target: num(v.target) };
   if (g.target === null) return { error: 'Add a target number.' };
-  if (!(g.step > 0)) return { error: 'The tap amount needs to be more than 0.' };
   g.start ??= g.now;
   g.now ??= g.start;
   if (g.start !== null && g.start === g.target) return { error: 'The starting point and target need to be different.' };
   return { goal: g };
 }
 
-/** Days of a month plus the Monday-first column the 1st falls in. ym = '2027-01'. */
-export function monthDays(ym) {
-  const [y, m] = ym.split('-').map(Number);
-  const days = Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => `${ym}-${pad(i + 1)}`);
-  return { days, offset: (new Date(y, m - 1, 1).getDay() + 6) % 7 };
+/**
+ * How one thing went on one day.
+ * limit: true means "stay under" (spending, screen time), otherwise "reach" (steps).
+ * known: false means no number has arrived, which is not the same as zero.
+ * Returns 'good' | 'over' | 'todo' (still possible today) | 'missed' | 'unknown'.
+ */
+export function dayStatus({ value, target, limit = false, known = true, isToday = false }) {
+  if (limit) return !known ? 'unknown' : value <= target ? 'good' : 'over';
+  if (value >= target) return 'good';
+  return isToday ? 'todo' : 'missed';
 }
-export function shiftMonth(ym, n) {
-  const [y, m] = ym.split('-').map(Number);
-  const d = new Date(y, m - 1 + n, 1);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-}
-/** The year a "word for the year" belongs to: in December you pick next year's. */
-export const wordYear = iso => { const d = parseISO(iso); return d.getFullYear() + (d.getMonth() === 11 ? 1 : 0); };
 
-/** Days in a row, ending today (or yesterday if today isn't done yet), where hit(day) is true. */
-export function streak(hit, today) {
-  let n = 0;
-  for (let d = hit(today) ? today : addDays(today, -1); hit(d); d = addDays(d, -1)) n++;
-  return n;
+/** Minutes as people say them: 45 min, 2h, 2h 15m. */
+export function hm(min) {
+  const m = Math.round(min), h = Math.floor(m / 60);
+  return !h ? `${m} min` : m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+}
+
+// Regular commitments, not day-to-day spending.
+const FIXED = /rent|insurance|takaful|subscription|\bemi\b|loan|mortgage|nach|bank charges|credit card|transfer|invest|hire purchase/i;
+const low = s => String(s || '').trim().toLowerCase();
+/** Is this payment day-to-day spending (not a bill, rent, insurance or subscription)? */
+export const isDaily = (t, billNames) => t.kind === 'spend' && t.amount < 0 && !FIXED.test(t.category || '') && !billNames.has(low(t.payee)) && !billNames.has(low(t.category));
+/**
+ * A starting daily limit from the budget: day-to-day items, less the bills paid out of them, spread over the month.
+ * items: [{name, limit}], bills: [{name, category, monthly}] in one currency.
+ */
+export function dailyLimit(items, bills, days) {
+  const names = new Set(bills.map(b => low(b.name)));
+  const daily = items.filter(i => !FIXED.test(i.name) && !names.has(low(i.name)));
+  const kept = new Set(daily.map(i => low(i.name)));
+  const total = daily.reduce((s, i) => s + (i.limit || 0), 0) - bills.filter(b => kept.has(low(b.category))).reduce((s, b) => s + (b.monthly || 0), 0);
+  return total > 0 && days > 0 ? total / days : 0;
 }
